@@ -1,11 +1,13 @@
 """Runtime metrics, structured request logging, redaction, alerting, and rate limiting."""
 
 from collections import deque
+import ipaddress
 import json
 import logging
 import threading
 import time
 from typing import Any
+from urllib.parse import urlparse
 import uuid
 
 from fastapi import HTTPException, Request
@@ -143,10 +145,6 @@ async def enforce_rate_limit(request: Request) -> None:
 
 _alert_last_sent: dict[str, float] = {}
 _alert_lock = threading.Lock()
-
-
-import ipaddress
-from urllib.parse import urlparse
 
 
 def is_safe_webhook_url(url: str) -> bool:
