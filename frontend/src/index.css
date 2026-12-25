@@ -1,0 +1,146 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", system-ui, sans-serif;
+  --color-accent: #0a84ff;
+  --color-accent-light: #0071e3;
+}
+
+:root {
+  --surface-bg: #f5f5f7;
+  --surface-elevated: #ffffff;
+  --surface-glass: rgba(255, 255, 255, 0.72);
+  --surface-subtle: #ececef;
+  --border-subtle: rgba(15, 15, 18, 0.08);
+  --border-strong: rgba(15, 15, 18, 0.14);
+  --text-primary: #1d1d1f;
+  --text-secondary: #6e6e73;
+  --text-tertiary: #86868b;
+  --accent: #0071e3;
+  --accent-soft: rgba(0, 113, 227, 0.1);
+  --status-ok: #1f8a4c;
+  --status-warn: #b25e09;
+  --status-danger: #c9342b;
+  --spotlight-color: rgba(0, 113, 227, 0.08);
+  --glare-color: rgba(255, 255, 255, 0.45);
+}
+
+.dark {
+  --surface-bg: #050507;
+  --surface-elevated: #111114;
+  --surface-glass: rgba(17, 17, 20, 0.72);
+  --surface-subtle: #1c1c20;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --text-primary: #f5f5f7;
+  --text-secondary: #98989f;
+  --text-tertiary: #6e6e73;
+  --accent: #2997ff;
+  --accent-soft: rgba(41, 151, 255, 0.14);
+  --status-ok: #30d158;
+  --status-warn: #ff9f0a;
+  --status-danger: #ff453a;
+  --spotlight-color: rgba(255, 255, 255, 0.09);
+  --glare-color: rgba(255, 255, 255, 0.16);
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: var(--surface-bg);
+    color: var(--text-primary);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    background-color: var(--surface-bg);
+    color: var(--text-primary);
+    overflow-x: hidden;
+    transition: background-color 0.35s cubic-bezier(0.22, 1, 0.36, 1), color 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  ::selection {
+    background-color: var(--accent-soft);
+    color: var(--text-primary);
+  }
+}
+
+/* Apple-grade surfaces */
+.surface-glass {
+  background: var(--surface-glass);
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  border: 1px solid var(--border-subtle);
+}
+
+.surface-card {
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-subtle);
+  transition: border-color 0.25s ease, background-color 0.35s ease, transform 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.surface-card:hover {
+  border-color: var(--border-strong);
+}
+
+/* React Bits ShinyText animation */
+@keyframes shine {
+  0% {
+    background-position: 120% center;
+  }
+  100% {
+    background-position: -120% center;
+  }
+}
+
+.shiny-text {
+  background: linear-gradient(
+    110deg,
+    var(--text-secondary) 0%,
+    var(--text-secondary) 38%,
+    var(--text-primary) 50%,
+    var(--text-secondary) 62%,
+    var(--text-secondary) 100%
+  );
+  background-size: 240% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: shine 5.5s linear infinite;
+}
+
+/* Hide scrollbars cleanly for horizontal pills */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Subtle dot grid for floor map & hero depth */
+.apple-grid-bg {
+  background-image: radial-gradient(var(--border-subtle) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+/* Safe area padding for mobile QR view */
+.pb-safe {
+  padding-bottom: max(1rem, env(safe-area-inset-bottom));
+}
+
+/* Reduced motion respect */
+@media (prefers-reduced-motion: reduce) {
+  .shiny-text {
+    animation: none;
+    color: var(--text-secondary);
+    background: none;
+  }
+  * {
+    scroll-behavior: auto !important;
+  }
+}
