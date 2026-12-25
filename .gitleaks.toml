@@ -1,0 +1,19 @@
+title = "DineYatra secret leak prevention rules"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "dineyatra-staff-api-key-literal"
+description = "Detects hardcoded DineYatra staff/admin API keys outside env templates and tests"
+regex = '''(?i)(HOST_API_KEY|KDS_API_KEY|OWNER_API_KEY|ADMIN_API_KEY|VITE_API_KEY)\s*[:=]\s*["']?[A-Za-z0-9_\-]{12,}'''
+path = '''\.(py|ts|tsx|js|jsx|json|yml|yaml|env)$'''
+
+[allowlist]
+description = "Allow documentation, examples, and test fixtures"
+paths = [
+  '''^backend/tests/''',
+  '''\.example$''',
+  '''^hardening/.*\.md$''',
+  '''^README\.md$''',
+]

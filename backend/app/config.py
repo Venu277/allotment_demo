@@ -32,7 +32,7 @@ class Settings(BaseSettings):
     max_ws_connections: int = 200
     error_webhook_url: str = ""
     sentry_dsn: str = ""
-    expose_wifi_password_public: bool = True
+    expose_wifi_password_public: bool = False
     enable_docs: bool = True
 
     @property

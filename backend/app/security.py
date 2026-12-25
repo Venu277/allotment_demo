@@ -4,6 +4,7 @@ from collections.abc import Callable
 import hmac
 import json
 import re
+import secrets
 from typing import Any
 
 from fastapi import Header, HTTPException, WebSocket
@@ -85,8 +86,31 @@ def _is_valid_ws_role(role: str) -> bool:
     return False
 
 
+async def issue_ws_ticket(role: str, x_api_key: str | None) -> dict[str, Any]:
+    """Issues a short-lived, single-use WebSocket ticket so raw API keys never appear in WS URLs/logs."""
+    from app.ws.hub import hub
+
+    settings = get_settings()
+    if not _is_valid_ws_role(role):
+        raise HTTPException(status_code=400, detail="Invalid WebSocket role")
+
+    if settings.auth_enabled and role in _STAFF_ROLES:
+        if not x_api_key:
+            raise HTTPException(status_code=401, detail="Missing API key")
+        matched = _match_roles(x_api_key)
+        if not matched:
+            raise HTTPException(status_code=401, detail="Invalid API key")
+        permitted = {role, "owner", "admin"} if role != "owner" else {"owner", "admin"}
+        if not (matched & permitted):
+            raise HTTPException(status_code=403, detail="Insufficient role permissions for WebSocket channel")
+
+    ticket = secrets.token_urlsafe(24)
+    await hub.set_kv(f"ws:ticket:{ticket}", {"role": role}, ttl_sec=30)
+    return {"ticket": ticket, "role": role, "expires_in_sec": 30}
+
+
 async def validate_ws_connection(websocket: WebSocket, role: str) -> bool:
-    """Validates WebSocket role allow-list, connection cap, Origin (prod), and token (auth)."""
+    """Validates WebSocket role allow-list, connection cap, Origin (prod), and single-use ticket (auth)."""
     from app.ws.hub import hub
 
     settings = get_settings()
@@ -107,11 +131,14 @@ async def validate_ws_connection(websocket: WebSocket, role: str) -> bool:
             return False
 
     if settings.auth_enabled and role in _STAFF_ROLES:
-        token = websocket.query_params.get("token", "")
-        matched = _match_roles(token)
-        permitted = {role, "owner", "admin"} if role != "owner" else {"owner", "admin"}
-        if not (matched & permitted):
-            await websocket.close(code=1008, reason="Unauthorized WebSocket token")
+        # Reject raw API keys in URL query strings; require single-use short-lived ?ticket=
+        ticket = websocket.query_params.get("ticket", "")
+        if not ticket:
+            await websocket.close(code=1008, reason="Missing single-use WebSocket ticket")
+            return False
+        record = await hub.pop_kv(f"ws:ticket:{ticket}")
+        if not record or record.get("role") != role:
+            await websocket.close(code=1008, reason="Invalid or expired WebSocket ticket")
             return False
 
     return True

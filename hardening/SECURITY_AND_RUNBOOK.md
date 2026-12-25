@@ -64,9 +64,16 @@ Generate a unique 32-byte (256-bit) URL-safe key per role and per environment:
    curl.exe -s -o NUL -w "%{http_code}\n" -H "X-API-Key: <OLD_KEY>" https://<api-domain>/metrics
    curl.exe -s -o NUL -w "%{http_code}\n" -H "X-API-Key: <NEW_KEY>" https://<api-domain>/metrics
    ```
-5. **Update client configs** (Vercel `VITE_API_KEY` if used, KDS/host tablet environment, CI/monitoring secrets).
-6. **Re-run smoke test** and confirm WebSocket clients reconnect cleanly with `?token=<key>`.
+5. **Update client configs** (enter new key on staff tablets via runtime `setSessionApiKey()` — **NEVER** put privileged keys in Vercel `VITE_*` build env vars, because Vite inlines `VITE_*` into public JS bundles).
+6. **Re-run smoke test** and confirm WebSocket clients obtain a fresh single-use 30s ticket via `POST /ws/ticket` and reconnect using `?ticket=<ticket>` (never `?token=<raw_key>`).
 7. **Destroy old key copies** from password manager history (archive audit timestamp only, not value).
+
+### GitHub & Deployment Leak-Prevention Checklist (Admin Settings)
+- **Branch protection on `main`:** `Settings → Branches` → require PRs, require all 5 CI checks (`pytest`, `ruff`, `pip-audit`, `gitleaks`, `frontend-ci`), block force-pushes.
+- **Secret Scanning & Push Protection:** enable in `Settings → Code security and analysis` so secrets are rejected before hitting the repo.
+- **Local pre-commit guard:** run `pip install pre-commit && pre-commit install` to block secrets locally via `.pre-commit-config.yaml` and `.gitleaks.toml`.
+- **Backup encryption:** encrypt `.dump`/`.db` backups with `age` or `gpg` before uploading to object storage; store decryption keys separately from backups.
+- **Access logs:** ensure Render/Nginx/CDN logs omit or redact query strings so even short-lived `?ticket=` values are scrubbed.
 
 ---
 

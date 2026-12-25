@@ -23,7 +23,33 @@ export const WS_BASE_URL =
   (import.meta.env.VITE_WS_URL as string | undefined)?.replace(/\/$/, '') ||
   API_BASE_URL.replace(/^http/, 'ws');
 
-const API_KEY = (import.meta.env.VITE_API_KEY as string | undefined)?.trim() || '';
+// Never bake privileged API keys into Vite build-time env vars (VITE_* is public in JS bundles).
+// Staff tablets supply a key at runtime into memory/sessionStorage only.
+let inMemoryApiKey = '';
+
+export function setSessionApiKey(key: string): void {
+  inMemoryApiKey = key.trim();
+  try {
+    if (inMemoryApiKey) {
+      window.sessionStorage.setItem('dy_staff_key', inMemoryApiKey);
+    } else {
+      window.sessionStorage.removeItem('dy_staff_key');
+    }
+  } catch {
+    // sessionStorage unavailable
+  }
+}
+
+export function getSessionApiKey(): string {
+  if (inMemoryApiKey) return inMemoryApiKey;
+  try {
+    const saved = window.sessionStorage.getItem('dy_staff_key')?.trim() || '';
+    inMemoryApiKey = saved;
+    return saved;
+  } catch {
+    return '';
+  }
+}
 
 function createIdempotencyKey(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -40,11 +66,12 @@ async function request<T>(path: string, init?: RequestInit, timeoutMs = 6000): P
     if (init?.body) {
       headers['Content-Type'] = 'application/json';
     }
+    const sessionKey = getSessionApiKey();
     const res = await fetch(`${API_BASE_URL}${path}`, {
       ...init,
       headers: {
         ...headers,
-        ...(API_KEY ? { 'X-API-Key': API_KEY } : {}),
+        ...(sessionKey ? { 'X-API-Key': sessionKey } : {}),
         ...(init?.headers ?? {}),
       },
       signal: controller.signal,
@@ -159,6 +186,11 @@ export const api = {
     request<RewardClaimResult>('/rewards/claim', {
       method: 'POST',
       body: JSON.stringify({ game_name: 'spice-tap', ...input }),
+    }),
+  createWsTicket: (role: string) =>
+    request<{ ticket: string; role: string; expires_in_sec: number }>('/ws/ticket', {
+      method: 'POST',
+      body: JSON.stringify({ role }),
     }),
   trackEvent: (name: string) =>
     request<{ status: string; event: string }>('/analytics/event', {

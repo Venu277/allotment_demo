@@ -1,3 +1,5 @@
+import os
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -12,11 +14,12 @@ def seed_demo_data(db: Session) -> Venue:
     if existing:
         return existing
 
+    demo_wifi_password = os.environ.get("DEMO_WIFI_PASSWORD", "") if settings.app_env == "production" else os.environ.get("DEMO_WIFI_PASSWORD", "demo-guest-only")
     venue = Venue(
         code=settings.venue_code,
         name="DineYatra Demo Bistro",
         wifi_ssid="DineYatra-Guest",
-        wifi_password="yatra2026",
+        wifi_password=demo_wifi_password,
     )
     db.add(venue)
     db.flush()

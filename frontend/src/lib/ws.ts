@@ -1,4 +1,4 @@
-import { WS_BASE_URL } from './api';
+import { api, getSessionApiKey, WS_BASE_URL } from './api';
 import type { EventEnvelope, RoleRoom } from '../types/contracts';
 
 export interface WsClientOptions {
@@ -36,6 +36,24 @@ export class DineYatraWS {
     }
 
     const url = `${WS_BASE_URL}/ws/${role}`;
+    if (getSessionApiKey() && !role.startsWith('guest:')) {
+      // Exchange API key for a single-use 30s WS ticket so keys never appear in URLs/logs.
+      void api
+        .createWsTicket(role)
+        .then(({ ticket }) => {
+          if (this.closedManually) return;
+          this.openSocket(`${url}?ticket=${encodeURIComponent(ticket)}`);
+        })
+        .catch(() => {
+          this.opts.onStatusChange?.(false);
+          if (!this.closedManually) this.scheduleReconnect();
+        });
+      return;
+    }
+    this.openSocket(url);
+  }
+
+  private openSocket(url: string): void {
     try {
       this.ws = new WebSocket(url);
     } catch {

@@ -145,16 +145,43 @@ _alert_last_sent: dict[str, float] = {}
 _alert_lock = threading.Lock()
 
 
+import ipaddress
+from urllib.parse import urlparse
+
+
+def is_safe_webhook_url(url: str) -> bool:
+    """Allows only public HTTPS webhook URLs (blocks http://, localhost, and private/link-local IPs)."""
+    try:
+        parsed = urlparse(url)
+    except Exception:
+        return False
+    if parsed.scheme != "https" or not parsed.hostname:
+        return False
+    host = parsed.hostname.strip().lower()
+    if host in {"localhost", "127.0.0.1", "::1"} or host.endswith(".local"):
+        return False
+    try:
+        ip = ipaddress.ip_address(host)
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved:
+            return False
+    except ValueError:
+        pass
+    return True
+
+
 async def send_alert_webhook(
     event_type: str,
     message: str,
     details: dict[str, Any] | None = None,
     debounce_sec: int = 60,
 ) -> bool:
-    """Sends a debounced alert payload to settings.error_webhook_url (no-op if empty)."""
+    """Sends a debounced, scrubbed alert payload to an HTTPS-only settings.error_webhook_url."""
     settings = get_settings()
     url = settings.error_webhook_url.strip()
     if not url:
+        return False
+    if not is_safe_webhook_url(url):
+        logger.warning("Rejected unsafe error_webhook_url (must be public HTTPS)")
         return False
 
     now = time.monotonic()
@@ -167,11 +194,11 @@ async def send_alert_webhook(
     payload: dict[str, Any] = {
         "env": settings.app_env,
         "event_type": event_type,
-        "message": message,
+        "message": message[:500],
         "details": redact_sensitive(details or {}),
     }
     try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
+        async with httpx.AsyncClient(timeout=5.0, follow_redirects=False) as client:
             await client.post(url, json=payload)
         return True
     except Exception as exc:

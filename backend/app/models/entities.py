@@ -22,7 +22,7 @@ class Venue(Base):
     code: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     name: Mapped[str] = mapped_column(String(120))
     wifi_ssid: Mapped[str] = mapped_column(String(120), default="DineYatra-Guest")
-    wifi_password: Mapped[str] = mapped_column(String(120), default="yatra2026")
+    wifi_password: Mapped[str] = mapped_column(String(120), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
     zones: Mapped[list["Zone"]] = relationship(back_populates="venue", cascade="all, delete-orphan")

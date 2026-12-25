@@ -2,11 +2,12 @@ from contextlib import asynccontextmanager
 import logging
 import uuid
 
-from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Header, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel
 
 from app.api import demo, guest, orders, seating, sim, venue
 from app.config import get_settings
@@ -15,6 +16,7 @@ from app.observability import RequestLogMiddleware, send_alert_webhook
 from app.security import (
     BodySizeLimitMiddleware,
     SecurityHeadersMiddleware,
+    issue_ws_ticket,
     validate_ws_connection,
 )
 from app.seed import seed_demo_data
@@ -91,6 +93,16 @@ def create_app() -> FastAPI:
     application.include_router(guest.router)
     application.include_router(sim.router)
     application.include_router(demo.router)
+
+    class _WsTicketIn(BaseModel):
+        role: str
+
+    @application.post("/ws/ticket")
+    async def create_ws_ticket(
+        data: _WsTicketIn,
+        x_api_key: str | None = Header(default=None, alias="X-API-Key"),
+    ):
+        return await issue_ws_ticket(data.role, x_api_key)
 
     @application.websocket("/ws/{role}")
     async def websocket_endpoint(websocket: WebSocket, role: str):

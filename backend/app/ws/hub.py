@@ -202,6 +202,19 @@ class EventHub:
             return None
         return val
 
+    async def pop_kv(self, key: str) -> dict[str, Any] | None:
+        """Atomically reads and deletes a key (single-use tickets / nonces)."""
+        if self.redis is not None and self.mode == "redis":
+            raw = await self.redis.execute_command("GETDEL", key)
+            return json.loads(raw) if raw else None
+        entry = self._kv.pop(key, None)
+        if not entry:
+            return None
+        val, expires_at = entry
+        if time.monotonic() > expires_at:
+            return None
+        return val
+
     async def flush_namespace(self, venue_code: str) -> None:
         """Clears cached KV and locks for a venue namespace in both memory and Redis."""
         exact_patterns = (

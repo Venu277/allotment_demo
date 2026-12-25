@@ -116,8 +116,10 @@ def build_pg_template(pg_url: str) -> dict[str, Any]:
         "target_tables": list(TARGET_TABLES),
         "commands": {
             "backup": f'pg_dump --format=custom --no-owner --no-privileges --file="{backup_file}" "$PG_URL"',
-            "checksum": f'sha256sum "{backup_file}" > "{backup_file}.sha256"',
-            "verify_checksum": f'sha256sum -c "{backup_file}.sha256"',
+            "encrypt_age": f'age -p -o "{backup_file}.age" "{backup_file}" && rm -f "{backup_file}"',
+            "decrypt_age": f'age -d -o "{backup_file}" "{backup_file}.age"',
+            "checksum": f'sha256sum "{backup_file}.age" > "{backup_file}.age.sha256"',
+            "verify_checksum": f'sha256sum -c "{backup_file}.age.sha256"',
             "restore_to_fresh_db": f'pg_restore --clean --if-exists --no-owner --no-privileges --dbname="$RESTORE_PG_URL" "{backup_file}"',
             "verify_row_counts": (
                 'psql "$RESTORE_PG_URL" -c "'

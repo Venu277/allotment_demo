@@ -120,6 +120,18 @@ def test_db_url_normalization():
         == "postgresql+psycopg://user:pass@host:5432/db"
     )
     assert Settings(database_url="sqlite:///./local.db").normalized_database_url == "sqlite:///./local.db"
+    assert Settings().expose_wifi_password_public is False
+
+
+def test_webhook_ssrf_guard():
+    from app.observability import is_safe_webhook_url
+
+    assert is_safe_webhook_url("https://hooks.slack.com/services/T000/B000/XXXX") is True
+    assert is_safe_webhook_url("http://hooks.slack.com/services/T000/B000/XXXX") is False
+    assert is_safe_webhook_url("https://localhost/hook") is False
+    assert is_safe_webhook_url("https://127.0.0.1/hook") is False
+    assert is_safe_webhook_url("https://169.254.169.254/latest/meta-data/") is False
+    assert is_safe_webhook_url("https://10.0.0.5/internal") is False
 
 
 def test_sqlite_wal_and_foreign_keys_enabled():
@@ -228,16 +240,27 @@ def test_auth_enabled_rbac_matrix(client: TestClient, reset_settings):
     assert client.get("/parties", headers={"X-API-Key": "host-secret-key"}).status_code == 200
     assert client.get("/tickets", headers={"X-API-Key": "kds-secret-key"}).status_code == 200
 
-    # Staff WS requires valid ?token= when AUTH_ENABLED=true
+    # Staff WS requires a single-use ?ticket= issued via POST /ws/ticket (raw ?token= rejected!)
     with pytest.raises(WebSocketDisconnect):
         with client.websocket_connect("/ws/host"):
             pass
     with pytest.raises(WebSocketDisconnect):
-        with client.websocket_connect("/ws/host?token=kds-secret-key"):
+        with client.websocket_connect("/ws/host?token=host-secret-key"):
             pass
-    with client.websocket_connect("/ws/host?token=host-secret-key") as ws:
+    # Wrong role cannot mint host ticket
+    assert client.post("/ws/ticket", json={"role": "host"}, headers={"X-API-Key": "kds-secret-key"}).status_code == 403
+    assert client.post("/ws/ticket", json={"role": "host"}).status_code == 401
+    # Valid host key mints single-use 30s ticket
+    t_resp = client.post("/ws/ticket", json={"role": "host"}, headers={"X-API-Key": "host-secret-key"})
+    assert t_resp.status_code == 200
+    ticket = t_resp.json()["ticket"]
+    with client.websocket_connect(f"/ws/host?ticket={ticket}") as ws:
         ws.send_text("ping")
         assert ws.receive_text() == "pong"
+    # Replay of same single-use ticket must be rejected!
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect(f"/ws/host?ticket={ticket}"):
+            pass
 
     # Public routes remain accessible
     assert client.get("/health").status_code == 200
