@@ -1,10 +1,12 @@
-import React, { Suspense, lazy } from 'react';
+import React, { Suspense, lazy, useCallback, useState } from 'react';
 import { Route, Routes } from 'react-router-dom';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { IntroSplash } from './components/IntroSplash';
 import { ToastHost } from './components/ToastHost';
 import { DineYatraProvider } from './context/DineYatraContext';
 import { LandingPage } from './routes/LandingPage';
 
+const IntroPage = lazy(() => import('./routes/IntroPage').then((m) => ({ default: m.IntroPage })));
 const HostPage = lazy(() => import('./routes/HostPage').then((m) => ({ default: m.HostPage })));
 const KdsPage = lazy(() => import('./routes/KdsPage').then((m) => ({ default: m.KdsPage })));
 const GuestPage = lazy(() => import('./routes/GuestPage').then((m) => ({ default: m.GuestPage })));
@@ -19,14 +21,36 @@ const RouteFallback: React.FC = () => (
   </div>
 );
 
+function shouldShowIntro(): boolean {
+  try {
+    if (window.location.pathname !== '/') return false;
+    return window.sessionStorage.getItem('dy_intro_seen') !== '1';
+  } catch {
+    return false;
+  }
+}
+
 export default function App() {
+  const [showIntro, setShowIntro] = useState<boolean>(shouldShowIntro);
+
+  const handleIntroDone = useCallback(() => {
+    setShowIntro(false);
+    try {
+      window.sessionStorage.setItem('dy_intro_seen', '1');
+    } catch {
+      // sessionStorage unavailable
+    }
+  }, []);
+
   return (
     <ErrorBoundary>
       <DineYatraProvider>
+        <IntroSplash visible={showIntro} onComplete={handleIntroDone} autoCloseMs={2800} />
         <ToastHost />
         <Suspense fallback={<RouteFallback />}>
           <Routes>
             <Route path="/" element={<LandingPage />} />
+            <Route path="/intro" element={<IntroPage />} />
             <Route path="/host" element={<HostPage />} />
             <Route path="/kds" element={<KdsPage />} />
             <Route path="/guest" element={<GuestPage />} />
