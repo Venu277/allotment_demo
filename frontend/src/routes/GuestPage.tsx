@@ -3,6 +3,7 @@ import { Bell, Check, Copy, Minus, Plus, ShoppingBag, Star, Wifi } from 'lucide-
 import { motion } from 'framer-motion';
 import { AppShell } from '../components/AppShell';
 import { EtaBadge } from '../components/EtaBadge';
+import { MiniGame } from '../components/MiniGame';
 import { useDineYatra } from '../context/DineYatraContext';
 
 const CATEGORIES = ['All', 'Starter', 'Main', 'Bread', 'Drink'];
@@ -274,6 +275,9 @@ export const GuestPage: React.FC = () => {
               {wifiCopied ? 'Copied' : 'Copy'}
             </button>
           </div>
+
+          {/* Spice Tap mini-game (auto-pauses on ticket.ready) */}
+          <MiniGame partyId={activeParty?.id ?? 'p_arjun'} />
 
           {/* Policy-compliant Rating Screen */}
           <form onSubmit={handleRating} className="surface-card rounded-3xl p-5">
