@@ -190,8 +190,9 @@ export const OwnerPage: React.FC = () => {
                 </div>
               </div>
               {backendMetrics && (
-                <p className="mt-2.5 text-[10px] text-[var(--text-tertiary)]">
-                  Bus: {backendMetrics.bus_mode} · WS clients: {backendMetrics.ws_clients}
+                <p className="mt-2.5 text-[10px] tabular-nums text-[var(--text-tertiary)]">
+                  Bus: {backendMetrics.event_bus_mode} · WS clients: {backendMetrics.ws_connected_clients} · Avg API:{' '}
+                  {backendMetrics.avg_request_ms ?? 0} ms
                 </p>
               )}
             </div>

@@ -248,9 +248,11 @@ export interface AutoReplanStatus {
 }
 
 export interface BackendMetrics {
-  ws_clients: number;
-  bus_mode: string;
+  ws_connected_clients: number;
+  event_bus_mode: string;
   counters?: Record<string, number>;
-  cpsat_avg_ms?: number;
+  avg_request_ms?: number;
+  avg_cpsat_solve_ms?: number;
+  cpsat_samples?: number;
   [key: string]: unknown;
 }
