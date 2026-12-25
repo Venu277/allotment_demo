@@ -82,8 +82,17 @@ async def create_order(db: Session, venue_id: str, venue_code: str, data: Create
     if len(menu_map) != len(set(item_ids)):
         raise HTTPException(status_code=404, detail="One or more menu items not found")
 
-    if data.party_id and db.get(Party, data.party_id) is None:
-        raise HTTPException(status_code=404, detail="Party not found")
+    if data.party_id:
+        party = db.get(Party, data.party_id)
+        if party is None or party.venue_id != venue_id:
+            raise HTTPException(status_code=404, detail="Party not found")
+
+    station_check_ids = list({m.station_id for m in menu_map.values()})
+    valid_stations = set(
+        db.scalars(select(Station.id).where(Station.id.in_(station_check_ids), Station.venue_id == venue_id))
+    )
+    if len(valid_stations) != len(station_check_ids):
+        raise HTTPException(status_code=404, detail="One or more menu items not found")
 
     total = 0
     by_station: dict[str, list[tuple[MenuItem, int]]] = {}
@@ -158,6 +167,10 @@ async def update_ticket_status(db: Session, venue_id: str, venue_code: str, tick
     if not ticket:
         raise HTTPException(status_code=404, detail="Ticket not found")
 
+    order = db.get(Order, ticket.order_id)
+    if not order or order.venue_id != venue_id:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+
     if new_status != ticket.status and new_status not in VALID_TRANSITIONS.get(ticket.status, set()):
         raise HTTPException(
             status_code=409,
@@ -173,7 +186,6 @@ async def update_ticket_status(db: Session, venue_id: str, venue_code: str, tick
     elif new_status == "SERVED":
         ticket.served_at = now
 
-    order = db.get(Order, ticket.order_id)
     station = db.get(Station, ticket.station_id)
     payload = {
         "id": ticket.id,

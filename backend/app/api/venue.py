@@ -1,12 +1,15 @@
-from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi.responses import JSONResponse
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.database import get_db
 from app.engines.load_scorer import compute_kitchen_load
 from app.models import EventLog, MenuItem, Order, Party, Station, Table, Ticket, Venue, Zone
-from app.observability import metrics
+from app.observability import enforce_rate_limit, metrics
+from app.schemas.contracts import AnalyticsEventIn
+from app.security import require_role
 from app.ws.hub import hub
 
 router = APIRouter(tags=["venue"])
@@ -23,7 +26,7 @@ def _get_venue(db: Session) -> Venue:
 @router.get("/health")
 def health():
     settings = get_settings()
-    db_type = "postgres" if "postgres" in settings.database_url else "sqlite"
+    db_type = "postgres" if "postgres" in settings.normalized_database_url else "sqlite"
     return {
         "status": "ok",
         "db": db_type,
@@ -32,14 +35,50 @@ def health():
     }
 
 
-@router.get("/metrics")
+@router.get("/readyz")
+async def readyz(db: Session = Depends(get_db)):
+    db_ok = True
+    bus_ok = True
+    try:
+        db.execute(text("SELECT 1"))
+    except Exception:
+        db_ok = False
+
+    if hub.mode == "redis" and hub.redis is not None:
+        try:
+            await hub.redis.ping()
+        except Exception:
+            bus_ok = False
+
+    if db_ok and bus_ok:
+        return {"status": "ready", "db": "ok", "bus": hub.mode}
+
+    return JSONResponse(
+        status_code=503,
+        content={
+            "status": "unhealthy",
+            "db": "ok" if db_ok else "error",
+            "bus": hub.mode if bus_ok else "error",
+        },
+    )
+
+
+@router.get("/metrics", dependencies=[Depends(require_role("owner", "admin"))])
 def get_metrics():
     ws_count = sum(len(s) for s in hub.connections.values())
     return metrics.snapshot(ws_clients=ws_count, bus_mode=hub.mode)
 
 
+@router.post("/analytics/event", status_code=202, dependencies=[Depends(enforce_rate_limit)])
+def post_analytics_event(data: AnalyticsEventIn):
+    """Cookieless funnel counter increment (no PII stored, no cookies set)."""
+    metrics.inc(f"funnel:{data.event}")
+    return {"status": "recorded", "event": data.event}
+
+
 @router.get("/menu")
-def get_menu(db: Session = Depends(get_db)):
+def get_menu(response: Response, db: Session = Depends(get_db)):
+    response.headers["Cache-Control"] = "public, max-age=30"
     venue = _get_venue(db)
     rows = db.execute(
         select(MenuItem, Station.name)
@@ -63,6 +102,7 @@ def get_menu(db: Session = Depends(get_db)):
 
 @router.get("/venue/state")
 def get_venue_state(db: Session = Depends(get_db)):
+    settings = get_settings()
     venue = _get_venue(db)
     load = compute_kitchen_load(db, venue.id)
 
@@ -158,7 +198,7 @@ def get_venue_state(db: Session = Depends(get_db)):
             "code": venue.code,
             "name": venue.name,
             "wifi_ssid": venue.wifi_ssid,
-            "wifi_password": venue.wifi_password,
+            "wifi_password": venue.wifi_password if settings.expose_wifi_password_public else None,
         },
         "kitchen_load": load.model_dump(),
         "tables": tables,

@@ -12,7 +12,7 @@ export type PartyStatus = 'WAITING' | 'ASSIGNED' | 'SEATED' | 'DINING' | 'NO_SHO
 
 export type LoadLevel = 'LOW' | 'MODERATE' | 'HIGH' | 'OVERLOAD';
 
-export type RoleRoom = 'host' | 'kds' | 'owner' | `guest:${string}` | 'guest';
+export type RoleRoom = 'host' | 'kds' | 'owner' | `guest:${string}`;
 
 export interface EventEnvelope<T = Record<string, unknown>> {
   event: string;
@@ -27,7 +27,7 @@ export interface VenueInfo {
   code: string;
   name: string;
   wifi_ssid: string;
-  wifi_password: string;
+  wifi_password: string | null;
 }
 
 export interface MenuItem {

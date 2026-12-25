@@ -85,6 +85,7 @@ export const GuestPage: React.FC = () => {
   };
 
   const copyWifi = async () => {
+    if (!state.venue.wifi_password) return;
     try {
       await navigator.clipboard.writeText(state.venue.wifi_password);
     } catch {
@@ -334,21 +335,25 @@ export const GuestPage: React.FC = () => {
                 </div>
                 <div>
                   <p className="text-xs font-semibold text-[var(--text-primary)]">{state.venue.wifi_ssid}</p>
-                  <p className="font-mono text-[11px] text-[var(--text-tertiary)]">{state.venue.wifi_password}</p>
+                  <p className="font-mono text-[11px] text-[var(--text-tertiary)]">
+                    {state.venue.wifi_password ?? 'Ask host for Wi-Fi password'}
+                  </p>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => void copyWifi()}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[var(--border-subtle)] px-3 py-1.5 text-xs font-medium hover:border-[var(--border-strong)]"
-              >
-                {wifiCopied ? (
-                  <Check className="h-3.5 w-3.5 text-[var(--status-ok)]" />
-                ) : (
-                  <Copy className="h-3.5 w-3.5" />
-                )}
-                {wifiCopied ? 'Copied' : 'Copy'}
-              </button>
+              {state.venue.wifi_password && (
+                <button
+                  type="button"
+                  onClick={() => void copyWifi()}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[var(--border-subtle)] px-3 py-1.5 text-xs font-medium hover:border-[var(--border-strong)]"
+                >
+                  {wifiCopied ? (
+                    <Check className="h-3.5 w-3.5 text-[var(--status-ok)]" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                  {wifiCopied ? 'Copied' : 'Copy'}
+                </button>
+              )}
             </div>
 
             <MiniGame partyId={activeParty?.id ?? 'p_arjun'} />

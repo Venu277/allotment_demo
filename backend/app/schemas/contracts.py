@@ -72,6 +72,10 @@ class AutoReplanIn(BaseModel):
     interval_sec: int = Field(default=30, ge=5, le=300)
 
 
+class AnalyticsEventIn(BaseModel):
+    event: str = Field(min_length=1, max_length=64, pattern=r"^[a-z0-9_.-]+$")
+
+
 class StationLoadOut(BaseModel):
     station_id: str
     station_name: str

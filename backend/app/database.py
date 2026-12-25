@@ -12,15 +12,31 @@ class Base(DeclarativeBase):
 
 def _build_engine():
     settings = get_settings()
-    connect_args = {}
-    if settings.database_url.startswith("sqlite"):
-        connect_args = {"check_same_thread": False}
-    eng = create_engine(settings.database_url, connect_args=connect_args, future=True)
-    if settings.database_url.startswith("sqlite"):
+    db_url = settings.normalized_database_url
+    is_sqlite = db_url.startswith("sqlite")
+    is_postgres = db_url.startswith("postgresql")
+
+    engine_kwargs: dict = {"future": True}
+    if is_sqlite:
+        engine_kwargs["connect_args"] = {"check_same_thread": False}
+    elif is_postgres:
+        engine_kwargs.update(
+            {
+                "pool_pre_ping": True,
+                "pool_size": 5,
+                "max_overflow": 10,
+                "pool_recycle": 1800,
+            }
+        )
+
+    eng = create_engine(db_url, **engine_kwargs)
+    if is_sqlite:
         @event.listens_for(eng, "connect")
         def _set_sqlite_pragma(dbapi_connection, _connection_record):
             cursor = dbapi_connection.cursor()
             cursor.execute("PRAGMA foreign_keys=ON")
+            cursor.execute("PRAGMA journal_mode=WAL")
+            cursor.execute("PRAGMA busy_timeout=5000")
             cursor.close()
     return eng
 

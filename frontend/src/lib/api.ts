@@ -5,6 +5,7 @@ import type {
   CreatePartyInput,
   FeedbackInput,
   FeedbackResult,
+  KitchenLoad,
   MenuItem,
   NoShowMlStatus,
   Party,
@@ -22,6 +23,15 @@ export const WS_BASE_URL =
   (import.meta.env.VITE_WS_URL as string | undefined)?.replace(/\/$/, '') ||
   API_BASE_URL.replace(/^http/, 'ws');
 
+const API_KEY = (import.meta.env.VITE_API_KEY as string | undefined)?.trim() || '';
+
+function createIdempotencyKey(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `ord-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 async function request<T>(path: string, init?: RequestInit, timeoutMs = 6000): Promise<T> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
@@ -34,6 +44,7 @@ async function request<T>(path: string, init?: RequestInit, timeoutMs = 6000): P
       ...init,
       headers: {
         ...headers,
+        ...(API_KEY ? { 'X-API-Key': API_KEY } : {}),
         ...(init?.headers ?? {}),
       },
       signal: controller.signal,
@@ -58,11 +69,11 @@ export const api = {
   createOrder: (input: CreateOrderInput, idempotencyKey?: string) =>
     request<{ order_id: string; tickets: Ticket[] }>('/orders', {
       method: 'POST',
-      headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
+      headers: { 'Idempotency-Key': idempotencyKey || createIdempotencyKey() },
       body: JSON.stringify(input),
     }),
   updateTicketStatus: (ticketId: string, status: TicketStatus) =>
-    request<Ticket>(`/tickets/${encodeURIComponent(ticketId)}/status`, {
+    request<{ ticket: Ticket; kitchen_load: KitchenLoad }>(`/tickets/${encodeURIComponent(ticketId)}/status`, {
       method: 'PATCH',
       body: JSON.stringify({ status }),
     }),
@@ -80,6 +91,15 @@ export const api = {
         body: JSON.stringify({ strategy }),
       },
     ),
+  deletePartyData: (partyId: string) =>
+    request<{
+      party_id: string;
+      status: string;
+      anonymized: boolean;
+      deleted: { feedback: number; rewards: number; service_calls: number };
+    }>(`/parties/${encodeURIComponent(partyId)}/data`, {
+      method: 'DELETE',
+    }),
   releaseTable: (tableId: string, requireCleaning = false) =>
     request<{ released_table_codes: string[]; split: boolean; status?: string }>(
       `/tables/${encodeURIComponent(tableId)}/release${requireCleaning ? '?require_cleaning=true' : ''}`,
@@ -139,5 +159,10 @@ export const api = {
     request<RewardClaimResult>('/rewards/claim', {
       method: 'POST',
       body: JSON.stringify({ game_name: 'spice-tap', ...input }),
+    }),
+  trackEvent: (name: string) =>
+    request<{ status: string; event: string }>('/analytics/event', {
+      method: 'POST',
+      body: JSON.stringify({ event: name }),
     }),
 };

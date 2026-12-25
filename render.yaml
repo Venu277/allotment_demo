@@ -1,11 +1,22 @@
+# Render Blueprint for DineYatra production deployment.
+#
+# Staging environment & spend caps:
+# - Maintain a separate staging Blueprint/service group (e.g. APP_ENV=staging,
+#   separate staging Postgres/Redis instances, and distinct API keys) to validate
+#   migrations, RLS policies, and smoke tests before promoting to main/production.
+# - Configure Render workspace billing alerts and monthly spend caps before
+#   upgrading from free plans. Free Postgres/Redis/web services have retention,
+#   eviction, and spin-down limits unsuitable for sustained production traffic.
+# - Populate every `sync: false` secret in the Render dashboard before deploy.
+
 services:
   - type: web
     name: dineyatra-backend
     runtime: python
     rootDir: backend
     buildCommand: pip install -r requirements.txt
-    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
-    healthCheckPath: /health
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips=*
+    healthCheckPath: /readyz
     envVars:
       - key: DATABASE_URL
         fromDatabase:
@@ -16,10 +27,32 @@ services:
           type: redis
           name: dineyatra-redis
           property: connectionString
-      - key: CORS_ORIGINS
-        value: https://your-frontend.vercel.app
+      - key: APP_ENV
+        value: production
+      - key: AUTH_ENABLED
+        value: "true"
+      - key: EXPOSE_WIFI_PASSWORD_PUBLIC
+        value: "false"
+      - key: TRUST_PROXY_HEADERS
+        value: "true"
+      - key: ENABLE_DOCS
+        value: "false"
       - key: ENABLE_BACKGROUND_WORKERS
         value: "true"
+      - key: CORS_ORIGINS
+        value: https://your-frontend.vercel.app
+      - key: TRUSTED_HOSTS
+        sync: false
+      - key: HOST_API_KEY
+        sync: false
+      - key: KDS_API_KEY
+        sync: false
+      - key: OWNER_API_KEY
+        sync: false
+      - key: ADMIN_API_KEY
+        sync: false
+      - key: ERROR_WEBHOOK_URL
+        sync: false
 
   - type: redis
     name: dineyatra-redis

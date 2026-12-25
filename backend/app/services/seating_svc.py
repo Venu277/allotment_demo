@@ -14,6 +14,7 @@ from app.engines.noshow import estimate_noshow_risk
 from app.models import Assignment, EventLog, Party, Table, TableMerge, Zone
 from app.observability import metrics
 from app.schemas.contracts import CreatePartyIn
+from app.security import sanitize_text
 from app.ws.hub import hub
 
 
@@ -71,9 +72,13 @@ async def create_party(db: Session, venue_id: str, venue_code: str, data: Create
         else None
     )
 
+    clean_name = sanitize_text(data.name)
+    if not clean_name:
+        raise HTTPException(status_code=422, detail="Party name cannot be empty")
+
     party = Party(
         venue_id=venue_id,
-        name=data.name,
+        name=clean_name,
         size=data.size,
         needs_wheelchair=data.needs_wheelchair,
         prefers_quiet=data.prefers_quiet,
@@ -275,10 +280,20 @@ async def replan_waiting_parties(db: Session, venue_id: str, venue_code: str) ->
     }
 
 
-async def release_table(db: Session, venue_code: str, table_id: str, require_cleaning: bool = False) -> dict:
+async def release_table(
+    db: Session,
+    venue_code: str,
+    table_id: str,
+    require_cleaning: bool = False,
+    venue_id: str | None = None,
+) -> dict:
     table = db.get(Table, table_id)
     if not table:
         raise HTTPException(status_code=404, detail="Table not found")
+    if venue_id is not None:
+        zone = db.get(Zone, table.zone_id)
+        if not zone or zone.venue_id != venue_id:
+            raise HTTPException(status_code=404, detail="Table not found")
 
     next_status = "CLEANING" if require_cleaning else "FREE"
     released_codes: list[str] = []
@@ -317,10 +332,19 @@ async def release_table(db: Session, venue_code: str, table_id: str, require_cle
     return {"released_table_codes": released_codes, "split": was_merged, "status": next_status}
 
 
-async def mark_table_clean(db: Session, venue_code: str, table_id: str) -> dict:
+async def mark_table_clean(
+    db: Session,
+    venue_code: str,
+    table_id: str,
+    venue_id: str | None = None,
+) -> dict:
     table = db.get(Table, table_id)
     if not table:
         raise HTTPException(status_code=404, detail="Table not found")
+    if venue_id is not None:
+        zone = db.get(Zone, table.zone_id)
+        if not zone or zone.venue_id != venue_id:
+            raise HTTPException(status_code=404, detail="Table not found")
     if table.status != "CLEANING":
         raise HTTPException(status_code=409, detail=f"Table {table.code} is {table.status}, not CLEANING")
     table.status = "FREE"

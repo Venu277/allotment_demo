@@ -57,7 +57,7 @@ class EventHub:
             await self.pubsub.subscribe(*set(CHANNEL_MAP.values()))
             self._listener_task = asyncio.create_task(self._listen_redis())
             self.mode = "redis"
-            logger.info("Connected to Redis event bus at %s", settings.redis_url)
+            logger.info("Connected to Redis event bus")
         except Exception as exc:
             logger.warning("Redis unavailable (%s); falling back to in-memory event bus", exc)
             self.redis = None
@@ -71,21 +71,60 @@ class EventHub:
                 await self._listener_task
             except asyncio.CancelledError:
                 pass
+            self._listener_task = None
         if self.pubsub:
-            await self.pubsub.close()
+            try:
+                await self.pubsub.close()
+            except Exception:
+                pass
+            self.pubsub = None
         if self.redis:
-            await self.redis.close()
+            try:
+                await self.redis.close()
+            except Exception:
+                pass
+            self.redis = None
 
     async def _listen_redis(self) -> None:
-        assert self.pubsub is not None
-        async for message in self.pubsub.listen():
-            if message.get("type") != "message":
-                continue
+        """Listens to Redis Pub/Sub channels with exponential-backoff reconnect."""
+        channels = tuple(set(CHANNEL_MAP.values()))
+        backoff = 1.0
+        max_backoff = 30.0
+
+        while True:
             try:
-                envelope = json.loads(message["data"])
-                await self._fanout(envelope)
+                if self.redis is None:
+                    await asyncio.sleep(backoff)
+                    backoff = min(max_backoff, backoff * 2)
+                    continue
+                if self.pubsub is None:
+                    self.pubsub = self.redis.pubsub()
+                    await self.pubsub.subscribe(*channels)
+
+                async for message in self.pubsub.listen():
+                    backoff = 1.0
+                    if message.get("type") != "message":
+                        continue
+                    try:
+                        envelope = json.loads(message["data"])
+                        await self._fanout(envelope)
+                    except Exception as exc:
+                        logger.warning("Failed to dispatch Redis event: %s", exc)
+
+                logger.warning("Redis Pub/Sub stream ended; reconnecting in %.1fs", backoff)
+            except asyncio.CancelledError:
+                raise
             except Exception as exc:
-                logger.warning("Failed to dispatch Redis event: %s", exc)
+                logger.warning("Redis Pub/Sub listener error (%s); reconnecting in %.1fs", exc, backoff)
+                if self.pubsub is not None:
+                    try:
+                        await self.pubsub.close()
+                    except Exception:
+                        pass
+                    self.pubsub = None
+
+            await asyncio.sleep(backoff)
+            backoff = min(max_backoff, backoff * 2)
 
     async def connect(self, role: str, websocket: WebSocket) -> None:
         await websocket.accept()
@@ -103,7 +142,6 @@ class EventHub:
         if event_name in {"order.created", "ticket.created", "ticket.status_changed", "ticket.ready", "load.updated"}:
             targets.add("kds")
         if event_name in {"ticket.ready", "eta.updated", "party.seated", "ticket.status_changed"}:
-            targets.add("guest")
             party_id = payload.get("party_id")
             if party_id:
                 targets.add(f"guest:{party_id}")
@@ -116,7 +154,7 @@ class EventHub:
         dead: list[tuple[str, WebSocket]] = []
 
         for role, sockets in list(self.connections.items()):
-            if role not in targets and role != "all":
+            if role not in targets:
                 continue
             for ws in list(sockets):
                 try:
@@ -164,8 +202,35 @@ class EventHub:
             return None
         return val
 
-    async def acquire_table_lock(self, table_id: str, ttl_sec: int = 10) -> bool:
-        key = f"lock:table:{table_id}"
+    async def flush_namespace(self, venue_code: str) -> None:
+        """Clears cached KV and locks for a venue namespace in both memory and Redis."""
+        exact_patterns = (
+            f"kitchen:load:{venue_code}",
+            f"*{venue_code}*",
+            "eta:party:*",
+            "idem:order:*",
+            "lock:table:*",
+            "lock:worker:*",
+            "rl:*",
+        )
+        # Clear matching in-memory entries (and exact venue keys).
+        for k in list(self._kv.keys()):
+            if venue_code in k or k.startswith(("kitchen:load:", "eta:party:", "idem:order:")):
+                self._kv.pop(k, None)
+        for k in list(self._locks.keys()):
+            if venue_code in k or k.startswith(("lock:table:", "lock:worker:")):
+                self._locks.pop(k, None)
+
+        if self.redis is not None and self.mode == "redis":
+            for pattern in exact_patterns:
+                try:
+                    keys = [key async for key in self.redis.scan_iter(match=pattern)]
+                    if keys:
+                        await self.redis.delete(*keys)
+                except Exception as exc:
+                    logger.warning("Failed to flush Redis pattern %s: %s", pattern, exc)
+
+    async def acquire_lock(self, key: str, ttl_sec: int = 10) -> bool:
         if self.redis is not None and self.mode == "redis":
             return bool(await self.redis.set(key, "1", nx=True, ex=ttl_sec))
         now = time.monotonic()
@@ -175,12 +240,17 @@ class EventHub:
         self._locks[key] = now + ttl_sec
         return True
 
-    async def release_table_lock(self, table_id: str) -> None:
-        key = f"lock:table:{table_id}"
+    async def release_lock(self, key: str) -> None:
         if self.redis is not None and self.mode == "redis":
             await self.redis.delete(key)
         else:
             self._locks.pop(key, None)
+
+    async def acquire_table_lock(self, table_id: str, ttl_sec: int = 10) -> bool:
+        return await self.acquire_lock(f"lock:table:{table_id}", ttl_sec=ttl_sec)
+
+    async def release_table_lock(self, table_id: str) -> None:
+        await self.release_lock(f"lock:table:{table_id}")
 
 
 hub = EventHub()

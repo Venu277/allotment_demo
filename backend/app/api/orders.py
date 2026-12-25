@@ -7,6 +7,7 @@ from app.database import get_db
 from app.models import Order, Station, Ticket
 from app.observability import enforce_rate_limit
 from app.schemas.contracts import CreateOrderIn, UpdateTicketStatusIn
+from app.security import require_role
 from app.services.order_svc import create_order, update_ticket_status
 from app.ws.hub import hub
 
@@ -30,7 +31,7 @@ async def post_order(
     return res
 
 
-@router.get("/tickets")
+@router.get("/tickets", dependencies=[Depends(require_role("kds", "host", "owner", "admin"))])
 def list_tickets(status: str | None = Query(default=None), db: Session = Depends(get_db)):
     venue = _get_venue(db)
     stmt = (
@@ -62,7 +63,7 @@ def list_tickets(status: str | None = Query(default=None), db: Session = Depends
     ]
 
 
-@router.patch("/tickets/{ticket_id}/status")
+@router.patch("/tickets/{ticket_id}/status", dependencies=[Depends(require_role("kds", "owner", "admin"))])
 async def patch_ticket_status(ticket_id: str, data: UpdateTicketStatusIn, db: Session = Depends(get_db)):
     venue = _get_venue(db)
     return await update_ticket_status(db, venue.id, venue.code, ticket_id, data.status)

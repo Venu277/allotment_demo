@@ -1,10 +1,11 @@
 """Demo convenience endpoints: one-click reset and dinner-rush traffic injection."""
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.api.venue import _get_venue
+from app.config import get_settings
 from app.database import get_db
 from app.models import (
     Assignment,
@@ -25,6 +26,7 @@ from app.models import (
 )
 from app.observability import rate_limiter
 from app.schemas.contracts import CreateOrderIn, CreatePartyIn, OrderItemIn
+from app.security import require_role
 from app.seed import seed_demo_data
 from app.services.order_svc import create_order
 from app.services.seating_svc import create_party
@@ -33,9 +35,15 @@ from app.ws.hub import hub
 router = APIRouter(prefix="/demo", tags=["demo"])
 
 
-@router.post("/reset")
+def _ensure_not_production() -> None:
+    if get_settings().app_env == "production":
+        raise HTTPException(status_code=403, detail="Demo endpoints are disabled in production")
+
+
+@router.post("/reset", dependencies=[Depends(require_role("owner", "admin"))])
 async def demo_reset(db: Session = Depends(get_db)):
     """Wipes all venue data and re-seeds the clean demo restaurant state."""
+    _ensure_not_production()
     for model in (
         Reward,
         Feedback,
@@ -57,8 +65,7 @@ async def demo_reset(db: Session = Depends(get_db)):
     db.commit()
 
     venue = seed_demo_data(db)
-    hub._kv.clear()
-    hub._locks.clear()
+    await hub.flush_namespace(venue.code)
     rate_limiter.reset()
 
     await hub.publish("floor.updated", {"action": "reset"}, venue.code)
@@ -66,9 +73,10 @@ async def demo_reset(db: Session = Depends(get_db)):
     return {"status": "reset", "venue_code": venue.code}
 
 
-@router.post("/seed-rush")
+@router.post("/seed-rush", dependencies=[Depends(require_role("owner", "admin"))])
 async def demo_seed_rush(db: Session = Depends(get_db)):
     """Injects busy kitchen orders and 3 waiting parties for instant demo testing."""
+    _ensure_not_production()
     venue = _get_venue(db)
     menu_rows = list(
         db.execute(

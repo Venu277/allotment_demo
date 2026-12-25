@@ -110,6 +110,9 @@ async def _replan_loop() -> None:
         await asyncio.sleep(max(5, automation.auto_replan_interval_sec))
         if not automation.auto_replan_enabled:
             continue
+        ttl = max(10, automation.auto_replan_interval_sec - 2)
+        if not await hub.acquire_lock("lock:worker:replan", ttl_sec=ttl):
+            continue
         db = SessionLocal()
         try:
             venue = db.scalar(select(Venue).where(Venue.code == settings.venue_code))
@@ -121,12 +124,16 @@ async def _replan_loop() -> None:
             logger.warning("Auto CP-SAT replan error: %s", exc)
         finally:
             db.close()
+            await hub.release_lock("lock:worker:replan")
 
 
 async def _grace_sweep_loop() -> None:
     settings = get_settings()
     while True:
         await asyncio.sleep(max(5, automation.grace_sweep_interval_sec))
+        ttl = max(10, automation.grace_sweep_interval_sec - 2)
+        if not await hub.acquire_lock("lock:worker:grace", ttl_sec=ttl):
+            continue
         db = SessionLocal()
         try:
             venue = db.scalar(select(Venue).where(Venue.code == settings.venue_code))
@@ -136,6 +143,7 @@ async def _grace_sweep_loop() -> None:
             logger.warning("Reservation grace sweep error: %s", exc)
         finally:
             db.close()
+            await hub.release_lock("lock:worker:grace")
 
 
 def start_workers() -> None:

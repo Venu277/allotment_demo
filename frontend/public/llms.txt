@@ -1,0 +1,21 @@
+# DineYatra
+
+> Kitchen-aware restaurant table seating, live floor mapping, KDS orchestration, guest QR ordering, and rush simulation.
+
+DineYatra connects front-of-house seating, back-of-house kitchen load, and guest QR ordering in a single real-time loop. When dishes hit the kitchen, station utilization recalculates automatically and updates guest ETAs, host recommendations, and adaptive 2+2 table merging.
+
+## Key Capabilities
+- **Kitchen-Aware Seating**: Recommends single tables or merged adjacent 2+2 pairs using real-time station load, wheelchair access, and quiet-zone preferences (rule-based and OR-Tools CP-SAT optimization).
+- **Live Floor Map & Host Console** (`/host`): Manage waitlists, reservation grace periods, table merges/splits, and live alerts.
+- **Kitchen Display System (KDS)** (`/kds`): Station-filtered ticket progression (`NEW` -> `COOKING` -> `READY` -> `SERVED`) synced over WebSockets.
+- **Guest QR Ordering** (`/guest`): Table-side ordering with idempotency keys, dynamic ETA badges, waiter call button, mini-game (pauses automatically when food is ready), and policy-compliant equal-access review links.
+- **Owner Analytics & Rush Simulation** (`/owner`): Synthetic SimPy rush benchmarks comparing first-fit vs. DineYatra policies (clearly labeled as simulated data).
+
+## Privacy & Policies
+- Zero tracking cookies; minimal local browser state (`localStorage`) for theme preference only.
+- Guest data deletion supported via `DELETE /parties/{party_id}/data`.
+- Public policies: [Privacy Policy](https://dineyatra.demo/privacy) · [Terms of Use](https://dineyatra.demo/terms).
+
+## Source
+- Repository: https://github.com/Venu277/allotment_demo
+- License: MIT

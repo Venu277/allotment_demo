@@ -28,7 +28,14 @@ export class DineYatraWS {
     if (this.closedManually) return;
     this.clearTimers();
 
-    const url = `${WS_BASE_URL}/ws/${this.opts.role}`;
+    const role = this.opts.role;
+    // Never connect to bare "guest", empty "guest:", or "all" rooms (backend rejects them).
+    if (role === ('guest' as string) || role === ('all' as string) || (role.startsWith('guest:') && !role.slice(6).trim())) {
+      this.opts.onStatusChange?.(false);
+      return;
+    }
+
+    const url = `${WS_BASE_URL}/ws/${role}`;
     try {
       this.ws = new WebSocket(url);
     } catch {
