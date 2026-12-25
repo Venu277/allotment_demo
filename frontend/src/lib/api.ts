@@ -1,9 +1,12 @@
 import type {
+  AutoReplanStatus,
+  BackendMetrics,
   CreateOrderInput,
   CreatePartyInput,
   FeedbackInput,
   FeedbackResult,
   MenuItem,
+  NoShowMlStatus,
   Party,
   RewardClaimResult,
   RushSimResult,
@@ -47,13 +50,15 @@ async function request<T>(path: string, init?: RequestInit, timeoutMs = 6000): P
 
 export const api = {
   health: () => request<{ status: string; db: string; bus: string; venue_code: string }>('/health', undefined, 2500),
+  getMetrics: () => request<BackendMetrics>('/metrics', undefined, 3000),
   getVenueState: () => request<VenueState>('/venue/state'),
   getMenu: () => request<MenuItem[]>('/menu'),
   getTickets: (status?: TicketStatus) =>
     request<Ticket[]>(status ? `/tickets?status=${encodeURIComponent(status)}` : '/tickets'),
-  createOrder: (input: CreateOrderInput) =>
+  createOrder: (input: CreateOrderInput, idempotencyKey?: string) =>
     request<{ order_id: string; tickets: Ticket[] }>('/orders', {
       method: 'POST',
+      headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
       body: JSON.stringify(input),
     }),
   updateTicketStatus: (ticketId: string, status: TicketStatus) =>
@@ -75,20 +80,42 @@ export const api = {
         body: JSON.stringify({ strategy }),
       },
     ),
-  releaseTable: (tableId: string) =>
-    request<{ released_table_codes: string[]; split: boolean }>(
-      `/tables/${encodeURIComponent(tableId)}/release`,
+  releaseTable: (tableId: string, requireCleaning = false) =>
+    request<{ released_table_codes: string[]; split: boolean; status?: string }>(
+      `/tables/${encodeURIComponent(tableId)}/release${requireCleaning ? '?require_cleaning=true' : ''}`,
+      { method: 'POST' },
+    ),
+  markTableClean: (tableId: string) =>
+    request<{ table_code: string; status: string }>(
+      `/tables/${encodeURIComponent(tableId)}/mark-clean`,
       { method: 'POST' },
     ),
   replanWaiting: () =>
-    request<{ assigned: unknown[]; unassigned_count: number; strategy: string }>('/optimize/replan', {
+    request<{ assigned: unknown[]; unassigned_count: number; strategy: string; solver_status?: string; solve_time_ms?: number }>(
+      '/optimize/replan',
+      { method: 'POST' },
+    ),
+  getAutoReplan: () => request<AutoReplanStatus>('/optimize/auto'),
+  setAutoReplan: (enabled: boolean, intervalSec = 30) =>
+    request<AutoReplanStatus>('/optimize/auto', {
       method: 'POST',
+      body: JSON.stringify({ enabled, interval_sec: intervalSec }),
     }),
+  sweepReservations: () => request<Record<string, unknown>>('/reservations/sweep', { method: 'POST' }),
+  demoReset: () => request<{ status: string; venue_code: string }>('/demo/reset', { method: 'POST' }),
+  demoSeedRush: () =>
+    request<{ status: string; orders_created: number; parties_created: Array<{ id: string; name: string; size: number; noshow_score: number }> }>(
+      '/demo/seed-rush',
+      { method: 'POST' },
+      12000,
+    ),
+  getNoShowStatus: () => request<NoShowMlStatus>('/ml/noshow/status'),
   runRushSim: (payload: {
     duration_minutes?: number;
     arrival_rate_per_hour?: number;
     seed?: number;
     kitchen_overload_threshold?: number;
+    runs?: number;
   }) =>
     request<RushSimResult>(
       '/sim/rush',
@@ -96,7 +123,7 @@ export const api = {
         method: 'POST',
         body: JSON.stringify(payload),
       },
-      15000,
+      20000,
     ),
   createServiceCall: (input: ServiceCallInput) =>
     request<{ id: string; table_code: string; reason: string }>('/service-calls', {

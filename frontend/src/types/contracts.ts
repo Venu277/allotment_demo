@@ -192,6 +192,7 @@ export interface RushSimResult {
     duration_minutes: number;
     arrival_rate_per_hour: number;
     seed: number;
+    runs?: number;
     total_arrivals: number;
     kitchen_overload_threshold: number;
   };
@@ -205,4 +206,51 @@ export interface RushSimResult {
     peak_load_pct: number;
     overload_intervals: number;
   };
+  multi_seed_summary?: {
+    runs: number;
+    first_fit: {
+      mean_parties_seated: number;
+      mean_unseated_at_end: number;
+      mean_wasted_seats: number;
+      mean_avg_wait_min: number;
+      mean_p95_wait_min: number;
+      mean_peak_load_pct: number;
+      mean_overload_intervals: number;
+    };
+    dineyatra: {
+      mean_parties_seated: number;
+      mean_unseated_at_end: number;
+      mean_wasted_seats: number;
+      mean_avg_wait_min: number;
+      mean_p95_wait_min: number;
+      mean_peak_load_pct: number;
+      mean_overload_intervals: number;
+    };
+    delta_mean_parties_seated: number;
+    delta_mean_peak_load_pct: number;
+  };
+}
+
+export interface NoShowMlStatus {
+  model: string;
+  trained: boolean;
+  sample_count: number;
+  holdout_accuracy: number;
+  simulated: true;
+  note: string;
+}
+
+export interface AutoReplanStatus {
+  auto_replan_enabled: boolean;
+  auto_replan_interval_sec: number;
+  workers_running?: boolean;
+  last_run_at?: string | null;
+}
+
+export interface BackendMetrics {
+  ws_clients: number;
+  bus_mode: string;
+  counters?: Record<string, number>;
+  cpsat_avg_ms?: number;
+  [key: string]: unknown;
 }

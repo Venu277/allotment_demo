@@ -1,16 +1,28 @@
 import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Accessibility, Activity, Plus, RotateCcw, Sparkles, Users, VolumeX, X, Zap } from 'lucide-react';
+import { Accessibility, Activity, Flame, Plus, RotateCcw, Sparkles, Users, VolumeX, X, Zap } from 'lucide-react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { AppShell } from '../components/AppShell';
 import { FloorMapSVG } from '../components/FloorMapSVG';
 import { LoadGauge } from '../components/LoadGauge';
 import { SyncGatePanel } from '../components/SyncGatePanel';
 import { useDineYatra } from '../context/DineYatraContext';
+import { formatAlert } from '../lib/formatAlert';
 import type { DiningTable } from '../types/contracts';
 
 export const HostPage: React.FC = () => {
-  const { state, addParty, seatParty, replanWaiting, releaseTable, resetDemo, mode } = useDineYatra();
+  const {
+    state,
+    addParty,
+    seatParty,
+    replanWaiting,
+    toggleAutoReplan,
+    autoReplan,
+    seedRush,
+    releaseTable,
+    resetDemo,
+    mode,
+  } = useDineYatra();
   const [selectedTable, setSelectedTable] = useState<DiningTable | null>(null);
   const [showAdd, setShowAdd] = useState(false);
   const [showGate, setShowGate] = useState(false);
@@ -120,13 +132,33 @@ export const HostPage: React.FC = () => {
                   Adjacent 2-seaters (G1–G4) auto-merge for parties of 3–4. Tap any occupied table to release.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={resetDemo}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[var(--border-subtle)] px-3 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-              >
-                <RotateCcw className="h-3 w-3" /> Reset
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void toggleAutoReplan()}
+                  className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-medium transition-colors ${
+                    autoReplan?.auto_replan_enabled
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <Sparkles className="h-3 w-3" /> Auto-Replan: {autoReplan?.auto_replan_enabled ? 'On' : 'Off'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void seedRush()}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[var(--border-subtle)] px-3 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                >
+                  <Flame className="h-3 w-3 text-[var(--status-warn)]" /> Seed Rush
+                </button>
+                <button
+                  type="button"
+                  onClick={resetDemo}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[var(--border-subtle)] px-3 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                >
+                  <RotateCcw className="h-3 w-3" /> Reset
+                </button>
+              </div>
             </div>
 
             <FloorMapSVG tables={state.tables} selectedTableId={selectedTable?.id} onSelectTable={handleTableClick} />
@@ -158,9 +190,7 @@ export const HostPage: React.FC = () => {
                   key={al.id}
                   className="flex items-center justify-between gap-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3.5 py-2.5 text-xs"
                 >
-                  <span className="text-[var(--text-primary)]">
-                    {String(al.payload.message ?? al.event_type)}
-                  </span>
+                  <span className="text-[var(--text-primary)]">{formatAlert(al)}</span>
                   <span className="shrink-0 font-mono text-[10px] text-[var(--text-tertiary)]">{al.event_type}</span>
                 </div>
               ))}

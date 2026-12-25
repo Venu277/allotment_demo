@@ -4,6 +4,8 @@ import { api } from '../lib/api';
 import { DineYatraWS } from '../lib/ws';
 import type {
   AlertItem,
+  AutoReplanStatus,
+  BackendMetrics,
   CreateOrderInput,
   CreatePartyInput,
   DiningTable,
@@ -12,6 +14,7 @@ import type {
   FeedbackResult,
   KitchenLoad,
   MenuItem,
+  NoShowMlStatus,
   Party,
   RewardClaimResult,
   RushSimResult,
@@ -38,12 +41,16 @@ interface DineYatraContextValue {
   toasts: ToastNote[];
   lastReadySignalAt: number | null;
   activeGuestPartyId: string;
+  autoReplan: AutoReplanStatus | null;
+  noShowStatus: NoShowMlStatus | null;
+  backendMetrics: BackendMetrics | null;
   setActiveGuestPartyId: (partyId: string) => void;
   placeOrder: (input: CreateOrderInput) => Promise<{ order_id: string; tickets_created: number }>;
   advanceTicketStatus: (ticketId: string, nextStatus: TicketStatus) => Promise<void>;
   addParty: (input: CreatePartyInput) => Promise<Party>;
   seatParty: (partyId: string, strategy?: 'rule_2plus2' | 'cpsat') => Promise<{ table_codes: string[]; merged: boolean }>;
   replanWaiting: () => Promise<{ assigned_count: number }>;
+  toggleAutoReplan: () => Promise<void>;
   releaseTable: (tableId: string) => Promise<void>;
   callWaiter: (input: ServiceCallInput) => Promise<void>;
   submitFeedback: (input: FeedbackInput) => Promise<FeedbackResult>;
@@ -53,7 +60,9 @@ interface DineYatraContextValue {
     arrival_rate_per_hour?: number;
     seed?: number;
     kitchen_overload_threshold?: number;
+    runs?: number;
   }) => Promise<RushSimResult>;
+  seedRush: () => Promise<void>;
   refreshState: () => Promise<void>;
   tryConnectLive: () => Promise<boolean>;
   resetDemo: () => void;
@@ -116,6 +125,9 @@ export const DineYatraProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [lastReadySignalAt, setLastReadySignalAt] = useState<number | null>(null);
   const [activeGuestPartyId, setActiveGuestPartyId] = useState<string>('p_arjun');
   const [rewardLedger, setRewardLedger] = useState<Record<string, number>>({});
+  const [autoReplan, setAutoReplan] = useState<AutoReplanStatus | null>(null);
+  const [noShowStatus, setNoShowStatus] = useState<NoShowMlStatus | null>(null);
+  const [backendMetrics, setBackendMetrics] = useState<BackendMetrics | null>(null);
   const wsRef = useRef<DineYatraWS | null>(null);
 
   const pushToast = useCallback((title: string, tone: ToastNote['tone'] = 'info') => {
@@ -188,6 +200,21 @@ export const DineYatraProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     client.connect();
   }, [pushToast, recordEvent]);
 
+  const loadLiveExtras = useCallback(async () => {
+    try {
+      const [ar, ml, mt] = await Promise.all([
+        api.getAutoReplan().catch(() => null),
+        api.getNoShowStatus().catch(() => null),
+        api.getMetrics().catch(() => null),
+      ]);
+      if (ar) setAutoReplan(ar);
+      if (ml) setNoShowStatus(ml);
+      if (mt) setBackendMetrics(mt);
+    } catch {
+      // optional telemetry
+    }
+  }, []);
+
   const tryConnectLive = useCallback(async (): Promise<boolean> => {
     try {
       await api.health();
@@ -197,6 +224,7 @@ export const DineYatraProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       if (snapshot.parties.length > 0) setActiveGuestPartyId(snapshot.parties[0].id);
       setMode('live');
       connectLiveWs();
+      void loadLiveExtras();
       pushToast('Connected to live FastAPI + WebSocket backend', 'ok');
       return true;
     } catch {
@@ -204,7 +232,7 @@ export const DineYatraProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       setWsConnected(false);
       return false;
     }
-  }, [connectLiveWs, pushToast]);
+  }, [connectLiveWs, loadLiveExtras, pushToast]);
 
   // Auto-detect live backend once on mount; fallback gracefully to local Demo Sim
   useEffect(() => {
@@ -220,6 +248,7 @@ export const DineYatraProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         if (snapshot.parties.length > 0) setActiveGuestPartyId(snapshot.parties[0].id);
         setMode('live');
         connectLiveWs();
+        void loadLiveExtras();
       } catch {
         // Backend offline -> stay in clean local simulation mode with zero error spam
       }
@@ -228,14 +257,15 @@ export const DineYatraProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       active = false;
       wsRef.current?.disconnect();
     };
-  }, [connectLiveWs]);
+  }, [connectLiveWs, loadLiveExtras]);
 
   const placeOrder = useCallback(
     async (input: CreateOrderInput) => {
       if (mode === 'live') {
-        const res = await api.createOrder(input);
+        const res = await api.createOrder(input, uid('idem'));
         const snap = await api.getVenueState();
         setState(snap);
+        void loadLiveExtras();
         pushToast(`Order sent · ${res.tickets?.length ?? 1} kitchen ticket(s)`, 'ok');
         return { order_id: res.order_id, tickets_created: res.tickets?.length ?? 1 };
       }
@@ -498,14 +528,21 @@ export const DineYatraProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const releaseTable = useCallback(
     async (tableId: string) => {
+      const target = state.tables.find((t) => t.id === tableId);
       if (mode === 'live') {
+        if (target?.status === 'CLEANING') {
+          const cleaned = await api.markTableClean(tableId);
+          const snap = await api.getVenueState();
+          setState(snap);
+          pushToast(`Marked ${cleaned.table_code} clean & FREE`, 'ok');
+          return;
+        }
         const res = await api.releaseTable(tableId);
         const snap = await api.getVenueState();
         setState(snap);
         pushToast(res.split ? `Split & released ${res.released_table_codes.join(' + ')}` : `Released ${res.released_table_codes.join(', ')}`, 'info');
         return;
       }
-      const target = state.tables.find((t) => t.id === tableId);
       if (!target || target.status === 'FREE') return;
       const wasMerged = Boolean(target.merge_group_id);
       const releaseIds = new Set(
@@ -614,16 +651,45 @@ export const DineYatraProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     [mode, rewardLedger],
   );
 
+  const toggleAutoReplan = useCallback(async () => {
+    if (mode !== 'live') {
+      pushToast('Auto-Replan worker runs on live FastAPI backend', 'info');
+      return;
+    }
+    const nextEnabled = !(autoReplan?.auto_replan_enabled ?? false);
+    const updated = await api.setAutoReplan(nextEnabled, autoReplan?.auto_replan_interval_sec ?? 30);
+    setAutoReplan(updated);
+    pushToast(updated.auto_replan_enabled ? 'Autonomous CP-SAT replan enabled' : 'Autonomous CP-SAT replan paused', 'ok');
+  }, [autoReplan, mode, pushToast]);
+
+  const seedRush = useCallback(async () => {
+    if (mode === 'live') {
+      const res = await api.demoSeedRush();
+      const snap = await api.getVenueState();
+      setState(snap);
+      void loadLiveExtras();
+      pushToast(`Rush seeded · ${res.orders_created} orders & ${res.parties_created.length} parties`, 'ok');
+      return;
+    }
+    await addParty({ name: 'Rohan Family', size: 4, needs_wheelchair: true, prefers_quiet: false, is_reservation: false });
+    await addParty({ name: 'Priya Group', size: 4, needs_wheelchair: false, prefers_quiet: true, is_reservation: false });
+    await placeOrder({ table_code: 'T2', items: [{ menu_item_id: 'm_paneer', quantity: 2 }, { menu_item_id: 'm_butter', quantity: 2 }] });
+    pushToast('Demo rush injected locally', 'ok');
+  }, [addParty, loadLiveExtras, mode, placeOrder, pushToast]);
+
   const runRushSim = useCallback(
     async (opts?: {
       duration_minutes?: number;
       arrival_rate_per_hour?: number;
       seed?: number;
       kitchen_overload_threshold?: number;
+      runs?: number;
     }) => {
       if (mode === 'live') {
         try {
-          return await api.runRushSim(opts ?? {});
+          const res = await api.runRushSim(opts ?? {});
+          void loadLiveExtras();
+          return res;
         } catch {
           // fallback if SimPy endpoint busy/unavailable
         }
@@ -637,15 +703,28 @@ export const DineYatraProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       recordEvent('sim.completed', { delta: res.delta, simulated: true });
       return res;
     },
-    [mode, recordEvent],
+    [loadLiveExtras, mode, recordEvent],
   );
 
   const resetDemo = useCallback(() => {
+    if (mode === 'live') {
+      void api
+        .demoReset()
+        .then(() => api.getVenueState())
+        .then((snap) => {
+          setState(snap);
+          setEvents([]);
+          void loadLiveExtras();
+          pushToast('Backend database reset & freshly seeded', 'info');
+        })
+        .catch(() => pushToast('Could not reset backend right now', 'warn'));
+      return;
+    }
     setState(createInitialVenueState());
     setEvents([]);
     setRewardLedger({});
     pushToast('Demo state reset to initial snapshot', 'info');
-  }, [pushToast]);
+  }, [loadLiveExtras, mode, pushToast]);
 
   const value = useMemo<DineYatraContextValue>(
     () => ({
@@ -657,17 +736,22 @@ export const DineYatraProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       toasts,
       lastReadySignalAt,
       activeGuestPartyId,
+      autoReplan,
+      noShowStatus,
+      backendMetrics,
       setActiveGuestPartyId,
       placeOrder,
       advanceTicketStatus,
       addParty,
       seatParty,
       replanWaiting,
+      toggleAutoReplan,
       releaseTable,
       callWaiter,
       submitFeedback,
       claimReward,
       runRushSim,
+      seedRush,
       refreshState,
       tryConnectLive,
       resetDemo,
@@ -682,16 +766,21 @@ export const DineYatraProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       toasts,
       lastReadySignalAt,
       activeGuestPartyId,
+      autoReplan,
+      noShowStatus,
+      backendMetrics,
       placeOrder,
       advanceTicketStatus,
       addParty,
       seatParty,
       replanWaiting,
+      toggleAutoReplan,
       releaseTable,
       callWaiter,
       submitFeedback,
       claimReward,
       runRushSim,
+      seedRush,
       refreshState,
       tryConnectLive,
       resetDemo,

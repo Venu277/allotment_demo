@@ -11,21 +11,23 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { AlertTriangle, BellRing, Play, SlidersHorizontal, Sparkles } from 'lucide-react';
+import { AlertTriangle, BellRing, Cpu, Play, SlidersHorizontal, Sparkles } from 'lucide-react';
 import { AppShell } from '../components/AppShell';
 import { LoadGauge } from '../components/LoadGauge';
 import { useDineYatra } from '../context/DineYatraContext';
 import { useTheme } from '../context/ThemeContext';
+import { formatAlert } from '../lib/formatAlert';
 import type { RushSimResult } from '../types/contracts';
 
 export const OwnerPage: React.FC = () => {
-  const { state, runRushSim, mode } = useDineYatra();
+  const { state, runRushSim, mode, noShowStatus, backendMetrics } = useDineYatra();
   const { theme } = useTheme();
   const [searchParams] = useSearchParams();
   const [simResult, setSimResult] = useState<RushSimResult | null>(null);
   const [running, setRunning] = useState(false);
   const [arrivalRate, setArrivalRate] = useState(18);
   const [overloadThreshold, setOverloadThreshold] = useState(80);
+  const [runs, setRuns] = useState(5);
 
   useEffect(() => {
     if (searchParams.get('autorush') === '1' && !simResult && !running) {
@@ -48,6 +50,7 @@ export const OwnerPage: React.FC = () => {
         arrival_rate_per_hour: arrivalRate,
         kitchen_overload_threshold: overloadThreshold,
         seed: 42,
+        runs,
       });
       setSimResult(res);
     } finally {
@@ -137,6 +140,21 @@ export const OwnerPage: React.FC = () => {
                 />
               </div>
 
+              <div>
+                <div className="mb-1 flex justify-between text-xs">
+                  <span className="text-[var(--text-secondary)]">Multi-seed runs</span>
+                  <span className="font-medium tabular-nums">{runs} seeds</span>
+                </div>
+                <input
+                  type="range"
+                  min={1}
+                  max={10}
+                  value={runs}
+                  onChange={(e) => setRuns(Number(e.target.value))}
+                  className="w-full accent-[var(--accent)]"
+                />
+              </div>
+
               <button
                 type="button"
                 disabled={running}
@@ -148,6 +166,36 @@ export const OwnerPage: React.FC = () => {
               </button>
             </div>
           </div>
+
+          {/* ML No-Show Model + Live Backend Telemetry */}
+          {noShowStatus && (
+            <div className="surface-card rounded-3xl p-5">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="inline-flex items-center gap-1.5 text-sm font-semibold">
+                  <Cpu className="h-3.5 w-3.5 text-[var(--accent)]" /> No-Show ML Model
+                </h2>
+                <span className="rounded-full border border-[var(--border-subtle)] px-2 py-0.5 text-[10px] text-[var(--text-tertiary)] uppercase">
+                  Simulated
+                </span>
+              </div>
+              <p className="mt-2 text-xs text-[var(--text-primary)]">{noShowStatus.model}</p>
+              <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3 py-2">
+                  <span className="block text-[10px] text-[var(--text-tertiary)]">Holdout Acc</span>
+                  <span className="font-semibold tabular-nums">{(noShowStatus.holdout_accuracy * 100).toFixed(1)}%</span>
+                </div>
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3 py-2">
+                  <span className="block text-[10px] text-[var(--text-tertiary)]">Samples</span>
+                  <span className="font-semibold tabular-nums">{noShowStatus.sample_count}</span>
+                </div>
+              </div>
+              {backendMetrics && (
+                <p className="mt-2.5 text-[10px] text-[var(--text-tertiary)]">
+                  Bus: {backendMetrics.bus_mode} · WS clients: {backendMetrics.ws_clients}
+                </p>
+              )}
+            </div>
+          )}
 
           {/* Manager Alert Feed */}
           <div className="surface-card rounded-3xl p-5">
@@ -172,7 +220,7 @@ export const OwnerPage: React.FC = () => {
                       </span>
                       <span className="text-[10px] text-[var(--text-tertiary)]">{al.created_at.slice(11, 16)}</span>
                     </div>
-                    <p className="mt-1 text-[var(--text-primary)]">{String(al.payload.message ?? 'Event recorded')}</p>
+                    <p className="mt-1 text-[var(--text-primary)]">{formatAlert(al)}</p>
                   </div>
                 );
               })}
@@ -322,6 +370,23 @@ export const OwnerPage: React.FC = () => {
                     </BarChart>
                   </ResponsiveContainer>
                 </div>
+                {simResult.multi_seed_summary && (
+                  <p className="mt-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3.5 py-2 text-[11px] text-[var(--text-secondary)]">
+                    Multi-seed average ({simResult.multi_seed_summary.runs} runs): Mean Peak Load{' '}
+                    <span className="font-semibold text-[var(--text-primary)]">
+                      {simResult.multi_seed_summary.first_fit.mean_peak_load_pct}%
+                    </span>{' '}
+                    (First-Fit) vs{' '}
+                    <span className="font-semibold text-[var(--accent)]">
+                      {simResult.multi_seed_summary.dineyatra.mean_peak_load_pct}%
+                    </span>{' '}
+                    (DineYatra) · Delta seated:{' '}
+                    <span className="font-semibold tabular-nums">
+                      {simResult.multi_seed_summary.delta_mean_parties_seated >= 0 ? '+' : ''}
+                      {simResult.multi_seed_summary.delta_mean_parties_seated}
+                    </span>
+                  </p>
+                )}
               </div>
             </>
           )}
