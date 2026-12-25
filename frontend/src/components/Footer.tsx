@@ -102,7 +102,7 @@ export const Footer: React.FC = () => {
         </div>
 
         <div className="mt-14 flex flex-col gap-3 border-t border-[var(--border-subtle)] pt-6 text-xs text-[var(--text-tertiary)] sm:flex-row sm:items-center sm:justify-between">
-          <p>© {new Date().getFullYear()} DineYatra (`allotment_demo`). MIT License.</p>
+          <p>© {new Date().getFullYear()} DineYatra · allotment_demo. MIT License.</p>
           <p className="max-w-lg sm:text-right">
             Simulation &amp; policy notice: Rush benchmarks and no-show risk scores use synthetic simulated data (not
             measured venue results). Review links are always shown equally to all guests.

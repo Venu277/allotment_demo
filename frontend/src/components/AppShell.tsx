@@ -54,7 +54,7 @@ export const AppShell: React.FC<AppShellProps> = ({
       </div>
     </header>
 
-    <main className="mx-auto max-w-7xl px-4 pt-5 pb-28 sm:px-6 sm:pt-6 lg:px-8">{children}</main>
+    <main className="mx-auto max-w-7xl px-4 pt-5 pb-32 sm:px-6 sm:pt-6 lg:px-8">{children}</main>
 
     {showDock && (
       <>

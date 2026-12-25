@@ -231,7 +231,7 @@ export const OwnerPage: React.FC = () => {
                 ].map((kpi) => (
                   <div key={kpi.label} className="surface-card rounded-2xl p-4">
                     <p className="text-[11px] text-[var(--text-tertiary)]">{kpi.label}</p>
-                    <p className="mt-1 text-xl font-semibold tracking-tight tabular-nums text-[var(--accent)]">
+                    <p className="mt-1 whitespace-nowrap text-lg font-semibold tracking-tight tabular-nums text-[var(--accent)] sm:text-xl">
                       {kpi.value}
                     </p>
                     <p className="mt-0.5 text-[10px] tabular-nums text-[var(--text-secondary)]">{kpi.sub}</p>

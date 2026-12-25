@@ -23,10 +23,14 @@ async function request<T>(path: string, init?: RequestInit, timeoutMs = 6000): P
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
+    const headers: Record<string, string> = {};
+    if (init?.body) {
+      headers['Content-Type'] = 'application/json';
+    }
     const res = await fetch(`${API_BASE_URL}${path}`, {
       ...init,
       headers: {
-        'Content-Type': 'application/json',
+        ...headers,
         ...(init?.headers ?? {}),
       },
       signal: controller.signal,

@@ -351,8 +351,9 @@ export const LandingPage: React.FC = () => {
                       Rush Benchmark Lab
                     </h3>
                     <p className="mt-2.5 max-w-lg text-sm leading-relaxed text-[var(--text-secondary)]">
-                      Stress-test synthetic Poisson dinner rushes directly inside `/owner`. Compare naive First-Fit
-                      seating against DineYatra load-aware allocation side by side — peak load, P95 wait, and seat waste.
+                      Stress-test synthetic Poisson dinner rushes directly inside the Owner Lab. Compare naive
+                      First-Fit seating against DineYatra load-aware allocation side by side — peak load, P95 wait, and
+                      seat waste.
                     </p>
                   </div>
 
