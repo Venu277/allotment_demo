@@ -1,5 +1,7 @@
-import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { INITIAL_MENU, STATION_META, createInitialVenueState, generateLocalRushSim } from '../data/mockData';
+import { api } from '../lib/api';
+import { DineYatraWS } from '../lib/ws';
 import type {
   AlertItem,
   CreateOrderInput,
@@ -53,6 +55,7 @@ interface DineYatraContextValue {
     kitchen_overload_threshold?: number;
   }) => Promise<RushSimResult>;
   refreshState: () => Promise<void>;
+  tryConnectLive: () => Promise<boolean>;
   resetDemo: () => void;
   dismissToast: (id: string) => void;
 }
@@ -105,12 +108,15 @@ function computeEta(loadScore: number, partySize: number): [number, number] {
 
 export const DineYatraProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [state, setState] = useState<VenueState>(() => createInitialVenueState());
-  const [menu] = useState<MenuItem[]>(INITIAL_MENU);
+  const [menu, setMenu] = useState<MenuItem[]>(INITIAL_MENU);
+  const [mode, setMode] = useState<ConnectionMode>('mock');
+  const [wsConnected, setWsConnected] = useState(false);
   const [events, setEvents] = useState<EventEnvelope[]>([]);
   const [toasts, setToasts] = useState<ToastNote[]>([]);
   const [lastReadySignalAt, setLastReadySignalAt] = useState<number | null>(null);
   const [activeGuestPartyId, setActiveGuestPartyId] = useState<string>('p_arjun');
   const [rewardLedger, setRewardLedger] = useState<Record<string, number>>({});
+  const wsRef = useRef<DineYatraWS | null>(null);
 
   const pushToast = useCallback((title: string, tone: ToastNote['tone'] = 'info') => {
     const id = uid('tst');
@@ -124,19 +130,116 @@ export const DineYatraProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  const recordEvent = useCallback((event: string, payload: Record<string, unknown>) => {
-    const envelope: EventEnvelope = {
+  const recordEvent = useCallback((event: string, payload: Record<string, unknown>, incoming?: EventEnvelope) => {
+    const envelope: EventEnvelope = incoming ?? {
       event,
       version: '1',
       ts: new Date().toISOString(),
       venue_id: 'v_demo',
       payload,
     };
-    setEvents((prev) => [envelope, ...prev].slice(0, 40));
+    setEvents((prev) => [envelope, ...prev].slice(0, 50));
   }, []);
+
+  const refreshState = useCallback(async () => {
+    if (mode === 'live') {
+      try {
+        const snapshot = await api.getVenueState();
+        setState(snapshot);
+        if (snapshot.parties.length > 0) {
+          setActiveGuestPartyId((curr) =>
+            snapshot.parties.some((p) => p.id === curr) ? curr : snapshot.parties[0].id,
+          );
+        }
+      } catch {
+        // leave current snapshot intact on transient error
+      }
+      return;
+    }
+    setState((prev) => ({ ...prev, kitchen_load: recalcKitchenLoad(prev.tickets) }));
+  }, [mode]);
+
+  const connectLiveWs = useCallback(() => {
+    wsRef.current?.disconnect();
+    const client = new DineYatraWS({
+      role: 'host',
+      onStatusChange: (connected) => setWsConnected(connected),
+      onEvent: (envelope) => {
+        recordEvent(envelope.event, envelope.payload, envelope);
+        if (envelope.event === 'ticket.ready') {
+          setLastReadySignalAt(Date.now());
+          pushToast('Dish ready · guest mini-game paused', 'ok');
+        } else if (envelope.event === 'waiter.called') {
+          const tbl = String(envelope.payload.table_code ?? '');
+          pushToast(`Waiter called${tbl ? ` at ${tbl}` : ''}`, 'warn');
+        } else if (envelope.event === 'review.low_rating') {
+          pushToast(`Manager alert: ${String(envelope.payload.stars ?? '')}★ review`, 'warn');
+        } else if (envelope.event === 'table.merged') {
+          pushToast('Adjacent 2+2 tables merged', 'ok');
+        }
+        // Keep snapshot strictly synchronized on every domain event
+        void api
+          .getVenueState()
+          .then((snap) => setState(snap))
+          .catch(() => {});
+      },
+    });
+    wsRef.current = client;
+    client.connect();
+  }, [pushToast, recordEvent]);
+
+  const tryConnectLive = useCallback(async (): Promise<boolean> => {
+    try {
+      await api.health();
+      const [snapshot, liveMenu] = await Promise.all([api.getVenueState(), api.getMenu()]);
+      setState(snapshot);
+      if (liveMenu.length > 0) setMenu(liveMenu);
+      if (snapshot.parties.length > 0) setActiveGuestPartyId(snapshot.parties[0].id);
+      setMode('live');
+      connectLiveWs();
+      pushToast('Connected to live FastAPI + WebSocket backend', 'ok');
+      return true;
+    } catch {
+      setMode('mock');
+      setWsConnected(false);
+      return false;
+    }
+  }, [connectLiveWs, pushToast]);
+
+  // Auto-detect live backend once on mount; fallback gracefully to local Demo Sim
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        await api.health();
+        if (!active) return;
+        const [snapshot, liveMenu] = await Promise.all([api.getVenueState(), api.getMenu()]);
+        if (!active) return;
+        setState(snapshot);
+        if (liveMenu.length > 0) setMenu(liveMenu);
+        if (snapshot.parties.length > 0) setActiveGuestPartyId(snapshot.parties[0].id);
+        setMode('live');
+        connectLiveWs();
+      } catch {
+        // Backend offline -> stay in clean local simulation mode with zero error spam
+      }
+    })();
+    return () => {
+      active = false;
+      wsRef.current?.disconnect();
+    };
+  }, [connectLiveWs]);
 
   const placeOrder = useCallback(
     async (input: CreateOrderInput) => {
+      if (mode === 'live') {
+        const res = await api.createOrder(input);
+        const snap = await api.getVenueState();
+        setState(snap);
+        pushToast(`Order sent · ${res.tickets?.length ?? 1} kitchen ticket(s)`, 'ok');
+        return { order_id: res.order_id, tickets_created: res.tickets?.length ?? 1 };
+      }
+
       const grouped = new Map<string, { stationId: string; parts: string[]; count: number }>();
       input.items.forEach((item) => {
         const m = menu.find((x) => x.id === item.menu_item_id);
@@ -195,11 +298,19 @@ export const DineYatraProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       pushToast(`Order sent · ${newTickets.length} kitchen ticket${newTickets.length > 1 ? 's' : ''}`, 'ok');
       return { order_id: orderId, tickets_created: newTickets.length };
     },
-    [activeGuestPartyId, menu, pushToast, recordEvent],
+    [activeGuestPartyId, menu, mode, pushToast, recordEvent],
   );
 
   const advanceTicketStatus = useCallback(
     async (ticketId: string, nextStatus: TicketStatus) => {
+      if (mode === 'live') {
+        await api.updateTicketStatus(ticketId, nextStatus);
+        const snap = await api.getVenueState();
+        setState(snap);
+        if (nextStatus === 'READY') setLastReadySignalAt(Date.now());
+        return;
+      }
+
       const now = new Date().toISOString();
       let readyTable = '';
       setState((prev) => {
@@ -229,11 +340,19 @@ export const DineYatraProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       }
       recordEvent('load.updated', { ticket_id: ticketId });
     },
-    [pushToast, recordEvent],
+    [mode, pushToast, recordEvent],
   );
 
   const addParty = useCallback(
     async (input: CreatePartyInput): Promise<Party> => {
+      if (mode === 'live') {
+        const party = await api.createParty(input);
+        const snap = await api.getVenueState();
+        setState(snap);
+        pushToast(`Added ${party.name} (party of ${party.size})`, 'info');
+        return party;
+      }
+
       const [eta_min, eta_max] = computeEta(state.kitchen_load.overall_score, input.size);
       const noshow = Number(
         Math.min(0.92, (input.is_reservation ? 0.34 : 0.08) + (input.size >= 4 ? 0.1 : 0) + Math.random() * 0.18).toFixed(2),
@@ -258,23 +377,20 @@ export const DineYatraProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       pushToast(`Added ${newParty.name} (party of ${newParty.size})`, 'info');
       return newParty;
     },
-    [pushToast, recordEvent, state.kitchen_load.overall_score],
+    [mode, pushToast, recordEvent, state.kitchen_load.overall_score],
   );
 
   const findBestTables = (tables: DiningTable[], party: Party): DiningTable[] | null => {
     const free = tables.filter((t) => t.status === 'FREE');
     const candidates: Array<{ score: number; tables: DiningTable[] }> = [];
 
-    // Single tables
     free.forEach((t) => {
       if (t.seats < party.size) return;
       if (party.needs_wheelchair && !t.wheelchair_ok) return;
       if (party.prefers_quiet && !t.is_quiet) return;
-      const waste = t.seats - party.size;
-      candidates.push({ score: waste * 15, tables: [t] });
+      candidates.push({ score: (t.seats - party.size) * 15, tables: [t] });
     });
 
-    // Adjacent 2+2 pairs
     const byGroup = new Map<string, DiningTable[]>();
     free.forEach((t) => {
       if (t.adjacent_group && t.seats === 2) {
@@ -299,9 +415,21 @@ export const DineYatraProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const seatParty = useCallback(
     async (partyId: string, strategy: 'rule_2plus2' | 'cpsat' = 'rule_2plus2') => {
+      if (mode === 'live') {
+        const res = await api.seatParty(partyId, strategy);
+        const snap = await api.getVenueState();
+        setState(snap);
+        pushToast(
+          res.merged
+            ? `Merged ${res.table_codes.join(' + ')} (2+2)`
+            : `Seated at ${res.table_codes.join(', ')}`,
+          'ok',
+        );
+        return { table_codes: res.table_codes, merged: res.merged };
+      }
+
       const party = state.parties.find((p) => p.id === partyId);
       if (!party) throw new Error('Party not found');
-
       const chosen = findBestTables(state.tables, party);
       if (!chosen) {
         pushToast(`No feasible table for ${party.name} right now`, 'warn');
@@ -341,16 +469,20 @@ export const DineYatraProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       if (merged) recordEvent('table.merged', { table_codes: codes, party_name: party.name, strategy });
       recordEvent('party.seated', { party_id: partyId, table_codes: codes });
       recordEvent('floor.updated', { table_codes: codes, merged });
-      pushToast(
-        merged ? `Merged ${codes.join(' + ')} for ${party.name}` : `Seated ${party.name} at ${codes[0]}`,
-        'ok',
-      );
+      pushToast(merged ? `Merged ${codes.join(' + ')} for ${party.name}` : `Seated ${party.name} at ${codes[0]}`, 'ok');
       return { table_codes: codes, merged };
     },
-    [pushToast, recordEvent, state.parties, state.tables],
+    [mode, pushToast, recordEvent, state.parties, state.tables],
   );
 
   const replanWaiting = useCallback(async () => {
+    if (mode === 'live') {
+      const res = await api.replanWaiting();
+      const snap = await api.getVenueState();
+      setState(snap);
+      pushToast(`CP-SAT replanned ${res.assigned.length} party(s)`, 'ok');
+      return { assigned_count: res.assigned.length };
+    }
     const waiting = state.parties.filter((p) => p.status === 'WAITING');
     let assignedCount = 0;
     for (const p of waiting) {
@@ -362,17 +494,22 @@ export const DineYatraProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       }
     }
     return { assigned_count: assignedCount };
-  }, [seatParty, state.parties]);
+  }, [mode, pushToast, seatParty, state.parties]);
 
   const releaseTable = useCallback(
     async (tableId: string) => {
+      if (mode === 'live') {
+        const res = await api.releaseTable(tableId);
+        const snap = await api.getVenueState();
+        setState(snap);
+        pushToast(res.split ? `Split & released ${res.released_table_codes.join(' + ')}` : `Released ${res.released_table_codes.join(', ')}`, 'info');
+        return;
+      }
       const target = state.tables.find((t) => t.id === tableId);
       if (!target || target.status === 'FREE') return;
       const wasMerged = Boolean(target.merge_group_id);
       const releaseIds = new Set(
-        wasMerged
-          ? state.tables.filter((t) => t.merge_group_id === target.merge_group_id).map((t) => t.id)
-          : [target.id],
+        wasMerged ? state.tables.filter((t) => t.merge_group_id === target.merge_group_id).map((t) => t.id) : [target.id],
       );
       const codes = state.tables.filter((t) => releaseIds.has(t.id)).map((t) => t.code);
 
@@ -380,16 +517,22 @@ export const DineYatraProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         ...prev,
         tables: prev.tables.map((t) => (releaseIds.has(t.id) ? { ...t, status: 'FREE', merge_group_id: null } : t)),
       }));
-
       if (wasMerged) recordEvent('table.split', { table_codes: codes });
       recordEvent('floor.updated', { action: 'released', table_codes: codes });
       pushToast(wasMerged ? `Split & released ${codes.join(' + ')}` : `Released ${codes[0]}`, 'info');
     },
-    [pushToast, recordEvent, state.tables],
+    [mode, pushToast, recordEvent, state.tables],
   );
 
   const callWaiter = useCallback(
     async (input: ServiceCallInput) => {
+      if (mode === 'live') {
+        await api.createServiceCall(input);
+        const snap = await api.getVenueState();
+        setState(snap);
+        pushToast(`Waiter notified for ${input.table_code}`, 'ok');
+        return;
+      }
       setState((prev) => ({
         ...prev,
         alerts: [
@@ -405,11 +548,18 @@ export const DineYatraProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       recordEvent('waiter.called', { table_code: input.table_code, reason: input.reason });
       pushToast(`Waiter notified for ${input.table_code}`, 'ok');
     },
-    [pushToast, recordEvent],
+    [mode, pushToast, recordEvent],
   );
 
   const submitFeedback = useCallback(
     async (input: FeedbackInput): Promise<FeedbackResult> => {
+      if (mode === 'live') {
+        const res = await api.submitFeedback(input);
+        const snap = await api.getVenueState();
+        setState(snap);
+        pushToast(res.manager_alerted ? 'Thank you — our manager has been alerted.' : 'Thank you for your feedback!', res.manager_alerted ? 'warn' : 'ok');
+        return res;
+      }
       const alertManager = input.stars <= 3;
       if (alertManager) {
         setState((prev) => ({
@@ -430,10 +580,7 @@ export const DineYatraProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         }));
         recordEvent('review.low_rating', { stars: input.stars });
       }
-      pushToast(
-        alertManager ? 'Thank you — our manager has been alerted.' : 'Thank you for your feedback!',
-        alertManager ? 'warn' : 'ok',
-      );
+      pushToast(alertManager ? 'Thank you — our manager has been alerted.' : 'Thank you for your feedback!', alertManager ? 'warn' : 'ok');
       return {
         id: uid('fb'),
         stars: input.stars,
@@ -442,11 +589,14 @@ export const DineYatraProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         manager_alerted: alertManager,
       };
     },
-    [pushToast, recordEvent],
+    [mode, pushToast, recordEvent],
   );
 
   const claimReward = useCallback(
-    async (partyId: string, points: number, _gameName = 'spice-tap'): Promise<RewardClaimResult> => {
+    async (partyId: string, points: number, gameName = 'spice-tap'): Promise<RewardClaimResult> => {
+      if (mode === 'live') {
+        return api.claimReward({ party_id: partyId, requested_points: points, game_name: gameName });
+      }
       const maxCap = 100;
       const already = rewardLedger[partyId] ?? 0;
       const remaining = Math.max(0, maxCap - already);
@@ -461,7 +611,7 @@ export const DineYatraProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         capped: awarded < points,
       };
     },
-    [rewardLedger],
+    [mode, rewardLedger],
   );
 
   const runRushSim = useCallback(
@@ -471,6 +621,13 @@ export const DineYatraProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       seed?: number;
       kitchen_overload_threshold?: number;
     }) => {
+      if (mode === 'live') {
+        try {
+          return await api.runRushSim(opts ?? {});
+        } catch {
+          // fallback if SimPy endpoint busy/unavailable
+        }
+      }
       const res = generateLocalRushSim(
         opts?.duration_minutes ?? 120,
         opts?.arrival_rate_per_hour ?? 16,
@@ -480,12 +637,8 @@ export const DineYatraProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       recordEvent('sim.completed', { delta: res.delta, simulated: true });
       return res;
     },
-    [recordEvent],
+    [mode, recordEvent],
   );
-
-  const refreshState = useCallback(async () => {
-    setState((prev) => ({ ...prev, kitchen_load: recalcKitchenLoad(prev.tickets) }));
-  }, []);
 
   const resetDemo = useCallback(() => {
     setState(createInitialVenueState());
@@ -498,8 +651,8 @@ export const DineYatraProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     () => ({
       state,
       menu,
-      mode: 'mock',
-      wsConnected: false,
+      mode,
+      wsConnected,
       events,
       toasts,
       lastReadySignalAt,
@@ -516,12 +669,15 @@ export const DineYatraProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       claimReward,
       runRushSim,
       refreshState,
+      tryConnectLive,
       resetDemo,
       dismissToast,
     }),
     [
       state,
       menu,
+      mode,
+      wsConnected,
       events,
       toasts,
       lastReadySignalAt,
@@ -537,6 +693,7 @@ export const DineYatraProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       claimReward,
       runRushSim,
       refreshState,
+      tryConnectLive,
       resetDemo,
       dismissToast,
     ],
