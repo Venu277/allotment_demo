@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { Accessibility, Activity, Plus, RotateCcw, Sparkles, Users, VolumeX, X } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Accessibility, Activity, Plus, RotateCcw, Sparkles, Users, VolumeX, X, Zap } from 'lucide-react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { AppShell } from '../components/AppShell';
 import { FloorMapSVG } from '../components/FloorMapSVG';
@@ -82,6 +83,13 @@ export const HostPage: React.FC = () => {
             <Activity className="h-3.5 w-3.5 text-[var(--status-ok)]" />
             <span>{mode === 'live' ? 'Live API' : 'Sync Gate'}</span>
           </button>
+          <Link
+            to="/owner?autorush=1"
+            className="hidden h-8 items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-3 text-xs font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)] md:inline-flex"
+          >
+            <Zap className="h-3.5 w-3.5 text-[var(--accent)]" />
+            <span>Rush</span>
+          </Link>
           <button
             type="button"
             onClick={() => void replanWaiting()}

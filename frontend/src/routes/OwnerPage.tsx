@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Area,
   AreaChart,
@@ -20,10 +21,18 @@ import type { RushSimResult } from '../types/contracts';
 export const OwnerPage: React.FC = () => {
   const { state, runRushSim, mode } = useDineYatra();
   const { theme } = useTheme();
+  const [searchParams] = useSearchParams();
   const [simResult, setSimResult] = useState<RushSimResult | null>(null);
   const [running, setRunning] = useState(false);
   const [arrivalRate, setArrivalRate] = useState(18);
   const [overloadThreshold, setOverloadThreshold] = useState(80);
+
+  useEffect(() => {
+    if (searchParams.get('autorush') === '1' && !simResult && !running) {
+      void triggerRush();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams]);
 
   const isDark = theme === 'dark';
   const gridColor = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,15,18,0.08)';

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Link } from 'react-router-dom';
+import { Link, NavLink } from 'react-router-dom';
 import { BarChart3, ChefHat, Home, LayoutGrid, Smartphone } from 'lucide-react';
 import { DineYatraLogo } from './DineYatraLogo';
 import { ThemeToggle } from './ThemeToggle';
@@ -30,7 +30,7 @@ export const AppShell: React.FC<AppShellProps> = ({
 }) => (
   <div className="min-h-screen bg-[var(--surface-bg)] text-[var(--text-primary)]">
     <header className="surface-glass sticky top-0 z-30 border-b border-[var(--border-subtle)] px-4 sm:px-6 lg:px-8">
-      <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-4">
+      <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-3">
           <Link to="/" className="flex shrink-0 items-center gap-2 text-[var(--text-primary)]">
             <DineYatraLogo className="h-5 w-5" />
@@ -54,8 +54,33 @@ export const AppShell: React.FC<AppShellProps> = ({
       </div>
     </header>
 
-    <main className="mx-auto max-w-7xl px-4 pt-6 pb-28 sm:px-6 lg:px-8">{children}</main>
+    <main className="mx-auto max-w-7xl px-4 pt-5 pb-28 sm:px-6 sm:pt-6 lg:px-8">{children}</main>
 
-    {showDock && <Dock items={DOCK_ITEMS} />}
+    {showDock && (
+      <>
+        <Dock items={DOCK_ITEMS} />
+        {/* Mobile glass tab bar */}
+        <nav
+          aria-label="Mobile navigation"
+          className="surface-glass pb-safe fixed inset-x-0 bottom-0 z-40 flex items-center justify-around border-t border-[var(--border-subtle)] px-2 pt-2 md:hidden"
+        >
+          {DOCK_ITEMS.map((item) => (
+            <NavLink
+              key={item.to}
+              to={item.to}
+              end={item.to === '/'}
+              className={({ isActive }) =>
+                `flex flex-col items-center gap-1 rounded-xl px-3 py-1 text-[10px] font-medium transition-colors ${
+                  isActive ? 'text-[var(--accent)]' : 'text-[var(--text-tertiary)]'
+                }`
+              }
+            >
+              {item.icon}
+              <span>{item.label}</span>
+            </NavLink>
+          ))}
+        </nav>
+      </>
+    )}
   </div>
 );

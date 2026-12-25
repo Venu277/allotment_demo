@@ -1,12 +1,16 @@
 import React, { useMemo, useState } from 'react';
-import { Bell, Check, Copy, Minus, Plus, ShoppingBag, Star, Wifi } from 'lucide-react';
-import { motion } from 'framer-motion';
+import { Bell, Check, Copy, Minus, Plus, QrCode, ShoppingBag, Star, Wifi, X } from 'lucide-react';
+import { AnimatePresence, motion } from 'framer-motion';
+import { QRCodeSVG } from 'qrcode.react';
 import { AppShell } from '../components/AppShell';
 import { EtaBadge } from '../components/EtaBadge';
 import { MiniGame } from '../components/MiniGame';
 import { useDineYatra } from '../context/DineYatraContext';
 
 const CATEGORIES = ['All', 'Starter', 'Main', 'Bread', 'Drink'];
+const QUICK_TAGS = ['Fast service', 'Great food', 'Quiet zone', 'Wait time'];
+
+type MobileTab = 'menu' | 'play' | 'rate';
 
 export const GuestPage: React.FC = () => {
   const {
@@ -24,12 +28,18 @@ export const GuestPage: React.FC = () => {
   const [cart, setCart] = useState<Record<string, number>>({});
   const [submitting, setSubmitting] = useState(false);
   const [wifiCopied, setWifiCopied] = useState(false);
+  const [showQr, setShowQr] = useState(false);
+  const [mobileTab, setMobileTab] = useState<MobileTab>('menu');
+
+  // Policy-compliant Rating screen state
   const [stars, setStars] = useState(0);
+  const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [comment, setComment] = useState('');
   const [feedbackUrl, setFeedbackUrl] = useState<string | null>(null);
   const [feedbackAlerted, setFeedbackAlerted] = useState(false);
 
   const activeParty = state.parties.find((p) => p.id === activeGuestPartyId) ?? state.parties[0];
+  const guestUrl = typeof window !== 'undefined' ? `${window.location.origin}/guest` : 'https://dineyatra.demo/guest';
 
   const filteredMenu = useMemo(
     () => (category === 'All' ? menu : menu.filter((m) => m.category === category)),
@@ -77,18 +87,22 @@ export const GuestPage: React.FC = () => {
   const copyWifi = async () => {
     try {
       await navigator.clipboard.writeText(state.venue.wifi_password);
-      setWifiCopied(true);
-      window.setTimeout(() => setWifiCopied(false), 2200);
     } catch {
-      setWifiCopied(true);
-      window.setTimeout(() => setWifiCopied(false), 2200);
+      // clipboard fallback
     }
+    setWifiCopied(true);
+    window.setTimeout(() => setWifiCopied(false), 2200);
+  };
+
+  const toggleTag = (tag: string) => {
+    setSelectedTags((prev) => (prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]));
   };
 
   const handleRating = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!stars) return;
-    const res = await submitFeedback({ party_id: activeParty?.id ?? null, stars, comment });
+    const composed = [selectedTags.join(', '), comment.trim()].filter(Boolean).join(' · ');
+    const res = await submitFeedback({ party_id: activeParty?.id ?? null, stars, comment: composed });
     setFeedbackUrl(res.google_review_url);
     setFeedbackAlerted(res.manager_alerted);
   };
@@ -97,22 +111,54 @@ export const GuestPage: React.FC = () => {
     <AppShell
       title="Guest QR"
       subtitle={`Table ${tableCode} · ${state.venue.name}`}
-      headerRight={<EtaBadge etaMin={activeParty?.eta_min ?? null} etaMax={activeParty?.eta_max ?? null} />}
+      headerRight={
+        <div className="flex items-center gap-2">
+          <EtaBadge etaMin={activeParty?.eta_min ?? null} etaMax={activeParty?.eta_max ?? null} />
+          <button
+            type="button"
+            onClick={() => setShowQr(true)}
+            aria-label="Show table QR code"
+            title="Show table QR code"
+            className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+          >
+            <QrCode className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      }
     >
+      {/* Mobile-only segmented control */}
+      <div className="mb-4 grid grid-cols-3 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-1 lg:hidden">
+        {(
+          [
+            { id: 'menu', label: 'Menu' },
+            { id: 'play', label: 'Play' },
+            { id: 'rate', label: 'Rate' },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setMobileTab(tab.id)}
+            className={`cursor-pointer rounded-full py-1.5 text-xs font-medium transition-colors ${
+              mobileTab === tab.id ? 'bg-[var(--text-primary)] text-[var(--surface-bg)]' : 'text-[var(--text-secondary)]'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
       <div className="mx-auto grid max-w-5xl gap-6 lg:grid-cols-12">
         {/* Main Menu Column */}
-        <div className="space-y-5 lg:col-span-7">
+        <div className={`space-y-5 lg:col-span-7 ${mobileTab === 'menu' ? 'block' : 'hidden lg:block'}`}>
           {/* Table selector & quick utilities */}
           <div className="surface-card flex flex-wrap items-center justify-between gap-3 rounded-3xl p-4">
-            <div className="flex items-center gap-2">
-              <label htmlFor="guest-table" className="text-xs text-[var(--text-secondary)]">
-                Table
-              </label>
+            <div className="flex flex-wrap items-center gap-2">
               <select
-                id="guest-table"
+                aria-label="Table code"
                 value={tableCode}
                 onChange={(e) => setTableCode(e.target.value)}
-                className="rounded-full border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3 py-1 text-xs font-medium outline-none"
+                className="rounded-full border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3 py-1.5 text-xs font-medium outline-none"
               >
                 {state.tables.map((t) => (
                   <option key={t.id} value={t.code}>
@@ -124,7 +170,7 @@ export const GuestPage: React.FC = () => {
                 aria-label="Active party"
                 value={activeParty?.id ?? ''}
                 onChange={(e) => setActiveGuestPartyId(e.target.value)}
-                className="rounded-full border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3 py-1 text-xs font-medium outline-none"
+                className="rounded-full border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3 py-1.5 text-xs font-medium outline-none"
               >
                 {state.parties.map((p) => (
                   <option key={p.id} value={p.id}>
@@ -136,7 +182,9 @@ export const GuestPage: React.FC = () => {
 
             <button
               type="button"
-              onClick={() => void callWaiter({ party_id: activeParty?.id, table_code: tableCode, reason: 'Water / Assistance' })}
+              onClick={() =>
+                void callWaiter({ party_id: activeParty?.id, table_code: tableCode, reason: 'Water / Assistance' })
+              }
               className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-bg)] px-3.5 py-1.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)]"
             >
               <Bell className="h-3.5 w-3.5" />
@@ -162,7 +210,7 @@ export const GuestPage: React.FC = () => {
             ))}
           </div>
 
-          {/* Menu list */}
+          {/* Menu items */}
           <div className="space-y-2.5">
             {filteredMenu.map((item) => {
               const qty = cart[item.id] ?? 0;
@@ -183,7 +231,7 @@ export const GuestPage: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => updateQty(item.id, 1)}
-                      className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-full border border-[var(--border-strong)] px-3.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--text-primary)] hover:text-[var(--surface-bg)]"
+                      className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1 rounded-full border border-[var(--border-strong)] px-4 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--text-primary)] hover:text-[var(--surface-bg)]"
                     >
                       <Plus className="h-3.5 w-3.5" /> Add
                     </button>
@@ -192,7 +240,8 @@ export const GuestPage: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => updateQty(item.id, -1)}
-                        className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full hover:bg-[var(--surface-subtle)]"
+                        aria-label={`Remove ${item.name}`}
+                        className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full hover:bg-[var(--surface-subtle)]"
                       >
                         <Minus className="h-3.5 w-3.5" />
                       </button>
@@ -200,7 +249,8 @@ export const GuestPage: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => updateQty(item.id, 1)}
-                        className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full hover:bg-[var(--surface-subtle)]"
+                        aria-label={`Add ${item.name}`}
+                        className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full hover:bg-[var(--surface-subtle)]"
                       >
                         <Plus className="h-3.5 w-3.5" />
                       </button>
@@ -210,12 +260,32 @@ export const GuestPage: React.FC = () => {
               );
             })}
           </div>
+
+          {/* Mobile inline submit card when cart has items */}
+          {cartItems.length > 0 && (
+            <div className="surface-card rounded-3xl p-4 lg:hidden">
+              <div className="flex items-center justify-between text-sm font-semibold">
+                <span>
+                  {cartCount} item{cartCount > 1 ? 's' : ''}
+                </span>
+                <span className="tabular-nums">₹{cartTotal}</span>
+              </div>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => void handleSubmitOrder()}
+                className="mt-3 w-full cursor-pointer rounded-full bg-[var(--text-primary)] py-2.5 text-xs font-medium text-[var(--surface-bg)] disabled:opacity-50"
+              >
+                {submitting ? 'Sending to Kitchen…' : 'Send Order to Kitchen'}
+              </button>
+            </div>
+          )}
         </div>
 
-        {/* Side Column: Cart + WiFi + Rating */}
+        {/* Side Column: Cart + WiFi + MiniGame + Policy-Compliant Rating */}
         <div className="space-y-5 lg:col-span-5">
-          {/* Cart */}
-          <div className="surface-card rounded-3xl p-5">
+          {/* Desktop Cart */}
+          <div className="surface-card hidden rounded-3xl p-5 lg:block">
             <div className="flex items-center justify-between">
               <h2 className="inline-flex items-center gap-2 text-sm font-semibold">
                 <ShoppingBag className="h-4 w-4" /> Your Order
@@ -255,35 +325,44 @@ export const GuestPage: React.FC = () => {
             )}
           </div>
 
-          {/* One-tap WiFi copy */}
-          <div className="surface-card flex items-center justify-between gap-3 rounded-3xl p-5">
-            <div className="flex items-center gap-3">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)]">
-                <Wifi className="h-4 w-4" />
+          {/* WiFi + MiniGame (mobile Play tab or always on desktop) */}
+          <div className={`space-y-5 ${mobileTab === 'play' ? 'block' : 'hidden lg:block'}`}>
+            <div className="surface-card flex items-center justify-between gap-3 rounded-3xl p-5">
+              <div className="flex items-center gap-3">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-bg)]">
+                  <Wifi className="h-4 w-4" />
+                </div>
+                <div>
+                  <p className="text-xs font-semibold text-[var(--text-primary)]">{state.venue.wifi_ssid}</p>
+                  <p className="font-mono text-[11px] text-[var(--text-tertiary)]">{state.venue.wifi_password}</p>
+                </div>
               </div>
-              <div>
-                <p className="text-xs font-semibold text-[var(--text-primary)]">{state.venue.wifi_ssid}</p>
-                <p className="font-mono text-[11px] text-[var(--text-tertiary)]">{state.venue.wifi_password}</p>
-              </div>
+              <button
+                type="button"
+                onClick={() => void copyWifi()}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[var(--border-subtle)] px-3 py-1.5 text-xs font-medium hover:border-[var(--border-strong)]"
+              >
+                {wifiCopied ? (
+                  <Check className="h-3.5 w-3.5 text-[var(--status-ok)]" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" />
+                )}
+                {wifiCopied ? 'Copied' : 'Copy'}
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => void copyWifi()}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[var(--border-subtle)] px-3 py-1.5 text-xs font-medium hover:border-[var(--border-strong)]"
-            >
-              {wifiCopied ? <Check className="h-3.5 w-3.5 text-[var(--status-ok)]" /> : <Copy className="h-3.5 w-3.5" />}
-              {wifiCopied ? 'Copied' : 'Copy'}
-            </button>
+
+            <MiniGame partyId={activeParty?.id ?? 'p_arjun'} />
           </div>
 
-          {/* Spice Tap mini-game (auto-pauses on ticket.ready) */}
-          <MiniGame partyId={activeParty?.id ?? 'p_arjun'} />
-
-          {/* Policy-compliant Rating Screen */}
-          <form onSubmit={handleRating} className="surface-card rounded-3xl p-5">
+          {/* Policy-Compliant Rating Screen (mobile Rate tab or always on desktop) */}
+          <form
+            onSubmit={handleRating}
+            className={`surface-card rounded-3xl p-5 ${mobileTab === 'rate' ? 'block' : 'hidden lg:block'}`}
+          >
             <h3 className="text-sm font-semibold">Rate Your Visit</h3>
-            <p className="mt-1 text-[11px] text-[var(--text-tertiary)]">
-              Every guest receives the same Google Review link. Ratings of 1–3★ also alert our floor manager.
+            <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-tertiary)]">
+              Policy-compliant: the public Google Review link is shown equally to every guest (1–5★). Ratings of 1–3★
+              additionally notify the manager on duty.
             </p>
             <div className="mt-3 flex gap-1.5">
               {[1, 2, 3, 4, 5].map((n) => (
@@ -295,13 +374,36 @@ export const GuestPage: React.FC = () => {
                   className="cursor-pointer rounded-full p-1 transition-transform hover:scale-110"
                 >
                   <Star
-                    className={`h-5 w-5 ${
-                      n <= stars ? 'fill-[var(--text-primary)] text-[var(--text-primary)]' : 'text-[var(--text-tertiary)]'
+                    className={`h-6 w-6 ${
+                      n <= stars
+                        ? 'fill-[var(--text-primary)] text-[var(--text-primary)]'
+                        : 'text-[var(--text-tertiary)]'
                     }`}
                   />
                 </button>
               ))}
             </div>
+
+            <div className="mt-3 flex flex-wrap gap-1.5">
+              {QUICK_TAGS.map((tag) => {
+                const active = selectedTags.includes(tag);
+                return (
+                  <button
+                    key={tag}
+                    type="button"
+                    onClick={() => toggleTag(tag)}
+                    className={`cursor-pointer rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                      active
+                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text-primary)]'
+                        : 'border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    {tag}
+                  </button>
+                );
+              })}
+            </div>
+
             <textarea
               rows={2}
               value={comment}
@@ -312,7 +414,7 @@ export const GuestPage: React.FC = () => {
             <button
               type="submit"
               disabled={!stars}
-              className="mt-3 w-full cursor-pointer rounded-full border border-[var(--border-strong)] py-2 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--text-primary)] hover:text-[var(--surface-bg)] disabled:opacity-40"
+              className="mt-3 w-full cursor-pointer rounded-full bg-[var(--text-primary)] py-2.5 text-xs font-medium text-[var(--surface-bg)] transition-opacity hover:opacity-88 disabled:opacity-35"
             >
               Submit Rating
             </button>
@@ -321,7 +423,7 @@ export const GuestPage: React.FC = () => {
               <motion.div
                 initial={{ opacity: 0, y: 6 }}
                 animate={{ opacity: 1, y: 0 }}
-                className="mt-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-3 text-xs"
+                className="mt-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-bg)] p-3.5 text-xs"
               >
                 <p className="font-medium text-[var(--text-primary)]">
                   {feedbackAlerted ? 'Manager notified so we can make this right.' : 'Thank you for dining with us!'}
@@ -339,6 +441,45 @@ export const GuestPage: React.FC = () => {
           </form>
         </div>
       </div>
+
+      {/* Scannable QR Modal */}
+      <AnimatePresence>
+        {showQr && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+            onClick={() => setShowQr(false)}
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.94 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.94 }}
+              onClick={(e) => e.stopPropagation()}
+              className="surface-card w-full max-w-xs rounded-3xl p-6 text-center shadow-2xl"
+            >
+              <div className="mb-4 flex items-center justify-between">
+                <span className="text-sm font-semibold">Table {tableCode} QR</span>
+                <button
+                  type="button"
+                  onClick={() => setShowQr(false)}
+                  aria-label="Close QR dialog"
+                  className="cursor-pointer text-[var(--text-tertiary)] hover:text-[var(--text-primary)]"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="mx-auto inline-flex rounded-2xl bg-white p-4">
+                <QRCodeSVG value={guestUrl} size={184} />
+              </div>
+              <p className="mt-4 text-xs text-[var(--text-secondary)]">
+                Scan from any phone to open the live Guest QR menu.
+              </p>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </AppShell>
   );
 };
