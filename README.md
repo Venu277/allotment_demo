@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="frontend/public/dineyatra-logo.jpg" alt="DineYatra Logo" width="220" />
+</p>
+
 # DineYatra (`allotment_demo`)
 
 > [!IMPORTANT]
