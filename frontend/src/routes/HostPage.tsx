@@ -1,9 +1,10 @@
 import React, { useMemo, useState } from 'react';
-import { Accessibility, Plus, RotateCcw, Sparkles, Users, VolumeX, X } from 'lucide-react';
+import { Accessibility, Activity, Plus, RotateCcw, Sparkles, Users, VolumeX, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { AppShell } from '../components/AppShell';
 import { FloorMapSVG } from '../components/FloorMapSVG';
 import { LoadGauge } from '../components/LoadGauge';
+import { SyncGatePanel } from '../components/SyncGatePanel';
 import { useDineYatra } from '../context/DineYatraContext';
 import type { DiningTable } from '../types/contracts';
 
@@ -11,6 +12,7 @@ export const HostPage: React.FC = () => {
   const { state, addParty, seatParty, replanWaiting, releaseTable, resetDemo, mode } = useDineYatra();
   const [selectedTable, setSelectedTable] = useState<DiningTable | null>(null);
   const [showAdd, setShowAdd] = useState(false);
+  const [showGate, setShowGate] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
 
   // Add party form state
@@ -72,9 +74,14 @@ export const HostPage: React.FC = () => {
       subtitle={`Live floor map · ${freeCount} free · ${mergedCount} merged pair${mergedCount === 1 ? '' : 's'}`}
       headerRight={
         <div className="flex items-center gap-2">
-          <span className="hidden rounded-full border border-[var(--border-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] sm:inline-flex">
-            {mode === 'live' ? 'Live API' : 'Demo Sim'}
-          </span>
+          <button
+            type="button"
+            onClick={() => setShowGate(true)}
+            className="hidden h-8 cursor-pointer items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-3 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] sm:inline-flex"
+          >
+            <Activity className="h-3.5 w-3.5 text-[var(--status-ok)]" />
+            <span>{mode === 'live' ? 'Live API' : 'Sync Gate'}</span>
+          </button>
           <button
             type="button"
             onClick={() => void replanWaiting()}
@@ -330,6 +337,8 @@ export const HostPage: React.FC = () => {
           </motion.div>
         )}
       </AnimatePresence>
+
+      <SyncGatePanel open={showGate} onClose={() => setShowGate(false)} />
     </AppShell>
   );
 };
