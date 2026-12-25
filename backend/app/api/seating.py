@@ -1,0 +1,73 @@
+from fastapi import APIRouter, Depends
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.api.venue import _get_venue
+from app.database import get_db
+from app.models import Party
+from app.schemas.contracts import CreatePartyIn, SeatPartyIn
+from app.services.seating_svc import create_party, release_table, replan_waiting_parties, seat_party
+
+router = APIRouter(tags=["seating"])
+
+
+@router.get("/parties")
+def list_parties(db: Session = Depends(get_db)):
+    venue = _get_venue(db)
+    return [
+        {
+            "id": p.id,
+            "name": p.name,
+            "size": p.size,
+            "needs_wheelchair": p.needs_wheelchair,
+            "prefers_quiet": p.prefers_quiet,
+            "is_reservation": p.is_reservation,
+            "noshow_score": p.noshow_score,
+            "noshow_simulated": True,
+            "grace_expires_at": p.grace_expires_at,
+            "status": p.status,
+            "eta_min": p.eta_min,
+            "eta_max": p.eta_max,
+            "arrival_at": p.arrival_at,
+        }
+        for p in db.scalars(select(Party).where(Party.venue_id == venue.id).order_by(Party.arrival_at))
+    ]
+
+
+@router.post("/parties", status_code=201)
+async def post_party(data: CreatePartyIn, db: Session = Depends(get_db)):
+    venue = _get_venue(db)
+    p = await create_party(db, venue.id, venue.code, data)
+    return {
+        "id": p.id,
+        "name": p.name,
+        "size": p.size,
+        "needs_wheelchair": p.needs_wheelchair,
+        "prefers_quiet": p.prefers_quiet,
+        "is_reservation": p.is_reservation,
+        "noshow_score": p.noshow_score,
+        "noshow_simulated": True,
+        "grace_expires_at": p.grace_expires_at,
+        "status": p.status,
+        "eta_min": p.eta_min,
+        "eta_max": p.eta_max,
+        "arrival_at": p.arrival_at,
+    }
+
+
+@router.post("/parties/{party_id}/seat")
+async def post_seat_party(party_id: str, data: SeatPartyIn = SeatPartyIn(), db: Session = Depends(get_db)):
+    venue = _get_venue(db)
+    return await seat_party(db, venue.id, venue.code, party_id, strategy=data.strategy)
+
+
+@router.post("/tables/{table_id}/release")
+async def post_release_table(table_id: str, db: Session = Depends(get_db)):
+    venue = _get_venue(db)
+    return await release_table(db, venue.code, table_id)
+
+
+@router.post("/optimize/replan")
+async def post_replan(db: Session = Depends(get_db)):
+    venue = _get_venue(db)
+    return await replan_waiting_parties(db, venue.id, venue.code)
