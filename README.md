@@ -20,6 +20,7 @@
 11. [Monorepo Structure](#11-monorepo-structure)
 12. [2-Person Hackathon Plan](#12-2-person-hackathon-plan)
 13. [Pre-Presentation Checklist](#13-pre-presentation-checklist)
+14. [Security & Production Hardening](#14-security--production-hardening)
 
 ---
 
@@ -503,3 +504,108 @@ flowchart LR
 - **Targets:** Keep the *"not measured results"* label and show what the SimPy simulator produces.
 - **Typo:** Fix `"PRESENYTED BY"` on slide 1.
 - **Layout:** Verify slide 9 headings and architecture labels on the presentation laptop to catch font-substitution overlap.
+
+---
+
+## 14. Security & Production Hardening
+
+All security, privacy, reliability, and CI/CD controls currently implemented across `backend/`, `frontend/`, `hardening/`, `docker-compose.yml`, `render.yaml`, and `.github/`.
+
+> [!NOTE]
+> `AUTH_ENABLED` defaults to `false` for zero-friction local dev and `true` in staging/production (`render.yaml`, `hardening/env/.env.staging.example`).
+
+### Defense-in-Depth Architecture
+
+```mermaid
+flowchart TB
+    Client["Client (QR Phone / Host / KDS / Owner)"]
+    Edge["Edge Layer (Vercel HSTS, X-Frame-Options, nosniff, Immutable Assets, No Sourcemaps)"]
+    Guard["API Guard (TrustedHost, GZip, 256 KB Body Cap, Tight CORS, Proxy-Safe Rate Limit)"]
+    Auth["Auth & WS Layer (X-API-Key RBAC, hmac.compare_digest, 30s Single-Use WS Tickets)"]
+    Domain["Domain Layer (venue_id BOLA Checks, Idempotency-Key, Atomic Reward Lock, PII Deletion)"]
+    Data["Data Layer (PostgreSQL RLS, SQLite WAL, Redis Auth via stdin, Reconnecting Pub/Sub)"]
+    Ops["CI & Ops Layer (pytest, ruff, pip-audit, npm audit, gitleaks, pre-commit, Dependabot)"]
+
+    Client --> Edge --> Guard --> Auth --> Domain --> Data
+    Ops -.->|"Audits & Gates Every Push"| Guard
+```
+
+### Single-Use WebSocket Authentication Flow (No Keys in URLs)
+
+```mermaid
+sequenceDiagram
+    actor Staff as Staff Tablet (/host, /kds, /owner)
+    participant API as FastAPI (POST /ws/ticket)
+    participant Store as Redis / KV (30s TTL)
+    participant WS as WebSocket (/ws/{role})
+
+    Staff->>API: POST /ws/ticket { role: "host" } (Header: X-API-Key)
+    API->>API: Verify key via hmac.compare_digest + role check
+    API->>Store: SET ws:ticket:{id} EX 30
+    API-->>Staff: { ticket, expires_in_sec: 30 }
+
+    Staff->>WS: Connect /ws/host?ticket={id}
+    WS->>Store: Atomic GETDEL ws:ticket:{id}
+    Store-->>WS: Valid & deleted (single-use)
+    WS-->>Staff: Accepted (ping -> pong heartbeat)
+
+    Staff--xWS: Replay same ?ticket={id} -> Rejected (1008)
+    Staff--xWS: Raw ?token={api_key} -> Rejected (1008)
+```
+
+### Security Controls Matrix
+
+| Layer | Control Implemented | Where | Status |
+|---|---|---|---|
+| **HTTP Headers** | `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`, `CSP`, prod `HSTS` | `backend/app/security.py`, `frontend/vercel.json` | ✅ Active |
+| **Host & Payload Limits** | `TrustedHostMiddleware`, `BodySizeLimitMiddleware` (`413` > 256 KB), explicit CORS allow-list (`max_age=600`) | `backend/app/main.py`, `security.py` | ✅ Active |
+| **RBAC & Timing Safety** | Role-scoped API keys (`host`, `kds`, `owner`, `admin`) checked via `hmac.compare_digest` | `backend/app/security.py` | ✅ Gated (`AUTH_ENABLED`) |
+| **Client Secret Safety** | Removed build-time `VITE_API_KEY`; runtime-only `setSessionApiKey()` + `build.sourcemap: false` | `frontend/src/lib/api.ts`, `vite.config.ts` | ✅ Active |
+| **WebSocket Hardening** | Removed `/ws/all` backdoor & bare `/ws/guest` cross-party leak; `guest:{party_id}` isolation; 30s single-use `?ticket=`; Origin check in prod; connection cap; `ping -> pong` | `backend/app/ws/hub.py`, `security.py`, `frontend/src/lib/ws.ts` | ✅ Active |
+| **BOLA / IDOR Protection** | `venue_id` ownership verified on tickets, tables, service calls, rewards, and party deletion | `backend/app/services/*.py` | ✅ Active |
+| **Row-Level Security (RLS)** | PostgreSQL RLS policies (`app.current_venue_id`) on tenant tables (`tables` joined via `zones`) | `migrations/..._postgres_rls_policies.py`, `hardening/rls/` | ✅ Ready (PG) |
+| **Replay & Race Guards** | `Idempotency-Key` on `POST /orders`, per-party lock in `claim_reward`, worker leader locks (`lock:worker:*`) | `api/orders.py`, `guest_svc.py`, `automation.py` | ✅ Active |
+| **Rate Limiting** | Proxy-aware sliding-window limiter (`X-Forwarded-For` only when `TRUST_PROXY_HEADERS=true`); Redis-backed when Redis active | `backend/app/observability.py` | ✅ Active |
+| **SSRF & Webhook Safety** | `error_webhook_url` allows public `https://` only (blocks `http://`, `localhost`, loopback, link-local, RFC1918), no redirects, debounced, scrubbed | `backend/app/observability.py` | ✅ Active |
+| **Error & Log Hygiene** | Global 500 JSON handler (no stack traces), `sanitize_text()` control-char stripping, log key redaction (`authorization`, `x-api-key`, `wifi_password`, `password`) | `main.py`, `security.py`, `observability.py` | ✅ Active |
+| **Demo & WiFi Defaults** | `/demo/*` blocked (`403`) in production; `expose_wifi_password_public=False` default; no hardcoded `"yatra2026"` DB/seed default | `api/demo.py`, `config.py`, `entities.py`, `seed.py` | ✅ Active |
+| **Privacy & Compliance** | Cookieless `POST /analytics/event`, `DELETE /parties/{id}/data` (anonymizes PII & deletes feedback/rewards/calls), `/privacy`, `/terms`, policy-compliant review routing | `api/venue.py`, `api/guest.py`, `frontend/src/routes/` | ✅ Active |
+| **DB Resilience** | Render `postgres://` -> `postgresql+psycopg://` normalization, PG pooling (`pool_pre_ping`), SQLite `WAL` + `busy_timeout=5000`, Redis reconnect backoff | `config.py`, `database.py`, `ws/hub.py` | ✅ Active |
+| **Container Hardening** | `python:3.14-slim`, non-root `appuser` (UID `10001`), `HEALTHCHECK`, `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges`, `127.0.0.1`-only DB/Redis ports, Redis `requirepass` via stdin + `REDISCLI_AUTH` | `backend/Dockerfile`, `docker-compose.yml` | ✅ Configured |
+| **Probes, Errors & UX** | `GET /health`, `GET /readyz` (DB + Redis), `GET /metrics`, React `ErrorBoundary`, real `404` page, `robots.txt`, `sitemap.xml`, `llms.txt`, JSON-LD | `api/venue.py`, `frontend/` | ✅ Active |
+
+### Automated CI Security Gates (`.github/workflows/backend-ci.yml`)
+
+| Check / Tool | What It Catches | Trigger | Latest Result (`82e49c5`) |
+|---|---|---|---|
+| **`pytest`** (20 tests) | Regressions, RBAC 401/403/200, BOLA, WS leaks/tickets, SSRF, body cap, 500 JSON, reward race, data deletion | Push / PR | ✅ PASS (36s) |
+| **`pip-audit`** | Known CVEs in locked Python dependencies (`requirements.txt`) | Push / PR | ✅ PASS (22s) |
+| **`frontend-ci`** | Type errors, build breakage, high/critical npm CVEs (`npm audit --audit-level=high`) | Push / PR | ✅ PASS (12s) |
+| **`ruff`** | Python lint bugs (`E`, `F`, `W` ignoring `E501`) | Push / PR | ✅ PASS (9s) |
+| **`gitleaks`** | Committed secrets, tokens, private keys, and custom DineYatra key rules (`.gitleaks.toml`) | Push / PR | ✅ PASS (7s) |
+| **Pre-commit** | Blocks secrets, private keys, and >500 KB files **before** `git push` | Local (`pre-commit install`) | ⚙️ Config ready |
+| **Dependabot** | Weekly PRs for outdated/vulnerable `pip`, `npm`, and `github-actions` | Weekly | ✅ Active |
+
+### Standalone `hardening/` Toolkit & Scripts
+
+| File | Purpose |
+|---|---|
+| `hardening/README.md` | Security layer index & V4-deferred items |
+| `hardening/SECURITY_AND_RUNBOOK.md` | Rollback, key rotation, uptime, spend caps, SSL, Slow-3G & accessibility checklists |
+| `hardening/rls/postgres_rls_policies.sql` | Standalone idempotent PostgreSQL RLS SQL |
+| `hardening/scripts/backup_restore_check.py` | SQLite backup + SHA-256 + restore check; Postgres `pg_dump` + `age` encryption templates |
+| `hardening/scripts/eval_models.py` | CP-SAT, 5-seed SimPy, and `noshow_ml` ROC-AUC / Brier evals (`simulated: true`) |
+| `hardening/scripts/smoke_test.py` | Live HTTP smoke test (`/health`, `/readyz`, `/venue/state`, `/menu`, headers, 404, `/metrics`) |
+| `hardening/env/.env.staging.example` | Staging security env template |
+| `hardening/ci/security-checklist.md` | OWASP & DineYatra threat/mitigation checklist |
+
+### Manual Admin Steps (GitHub / Cloud Dashboard Only)
+
+| Action | Where | Purpose |
+|---|---|---|
+| Enable branch protection on `main` | GitHub `Settings -> Branches` | Require PRs, all 5 CI checks, block force-pushes |
+| Enable Secret Scanning & Push Protection | GitHub `Settings -> Code security and analysis` | Reject leaked credentials before commit hits remote |
+| Install local pre-commit hook | Local dev: `pip install pre-commit && pre-commit install` | Catch secrets before `git push` |
+| Configure backup encryption & offsite storage | Cloud / cron running `age` or `gpg` | Protect PII in restorable backups at rest |
+| Scrub query strings in access logs | Render / Nginx / CDN settings | Ensure even 30s `?ticket=` values never hit logs |
+| Set cloud spend caps & billing alerts | Render / Vercel / DB dashboards | Prevent surprise bills or abuse spikes |
