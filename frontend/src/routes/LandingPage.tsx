@@ -16,7 +16,6 @@ import {
 } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext';
 import { AuroraGLSL } from '../components/reactbits/AuroraGLSL';
-import { Orb3D } from '../components/reactbits/Orb3D';
 import { BlurText } from '../components/reactbits/BlurText';
 import { ShinyText } from '../components/reactbits/ShinyText';
 import { SpotlightCard } from '../components/reactbits/SpotlightCard';
@@ -87,17 +86,9 @@ export const LandingPage: React.FC = () => {
         </div>
       </header>
 
-      {/* HERO — 3D GLSL Aurora + Raymarched Spatial Glass Orb + Centered DineYatra */}
+      {/* HERO — 3D GLSL Aurora + Centered DineYatra */}
       <section className="relative flex min-h-[100svh] flex-col items-center justify-center overflow-hidden px-6 pt-20 pb-14">
         <AuroraGLSL theme={theme} />
-
-        {/* Subtle centered 3D spatial-glass orb floating behind the brand name */}
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-          <Orb3D
-            theme={theme}
-            className="h-[min(78vw,640px)] w-[min(78vw,640px)] opacity-90 transition-opacity duration-500"
-          />
-        </div>
 
         {/* Fine vignette for effortless typography legibility */}
         <div
