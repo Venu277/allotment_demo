@@ -13,6 +13,11 @@ class Settings(BaseSettings):
     default_grace_seconds: int = 600
     venue_code: str = "v_demo"
     overload_threshold: int = 80
+    auto_replan_enabled: bool = False
+    auto_replan_interval_sec: int = 30
+    grace_sweep_interval_sec: int = 15
+    rate_limit_per_min: int = 60
+    enable_background_workers: bool = True
 
     @property
     def cors_origin_list(self) -> list[str]:

@@ -1,20 +1,33 @@
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Header, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.venue import _get_venue
 from app.database import get_db
 from app.models import Order, Station, Ticket
+from app.observability import enforce_rate_limit
 from app.schemas.contracts import CreateOrderIn, UpdateTicketStatusIn
 from app.services.order_svc import create_order, update_ticket_status
+from app.ws.hub import hub
 
 router = APIRouter(tags=["orders"])
 
 
-@router.post("/orders", status_code=201)
-async def post_order(data: CreateOrderIn, db: Session = Depends(get_db)):
+@router.post("/orders", status_code=201, dependencies=[Depends(enforce_rate_limit)])
+async def post_order(
+    data: CreateOrderIn,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    db: Session = Depends(get_db),
+):
+    if idempotency_key:
+        cached = await hub.get_kv(f"idem:order:{idempotency_key}")
+        if cached is not None:
+            return cached
     venue = _get_venue(db)
-    return await create_order(db, venue.id, venue.code, data)
+    res = await create_order(db, venue.id, venue.code, data)
+    if idempotency_key:
+        await hub.set_kv(f"idem:order:{idempotency_key}", res, ttl_sec=300)
+    return res
 
 
 @router.get("/tickets")

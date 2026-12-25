@@ -10,11 +10,14 @@ if os.path.exists(_tmp_db):
     os.remove(_tmp_db)
 os.environ["DATABASE_URL"] = f"sqlite:///{_tmp_db}"
 os.environ["REDIS_URL"] = ""
+os.environ["ENABLE_BACKGROUND_WORKERS"] = "false"
 
 from app.config import get_settings  # noqa: E402
 get_settings.cache_clear()
 
+from app.database import SessionLocal  # noqa: E402
 from app.main import app  # noqa: E402
+from app.models import Party  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -151,11 +154,89 @@ def test_compliant_feedback_rewards_and_service_call(client: TestClient):
 
 
 def test_simpy_rush_comparison(client: TestClient):
-    resp = client.post("/sim/rush", json={"duration_minutes": 90, "arrival_rate_per_hour": 30, "seed": 7})
+    resp = client.post("/sim/rush", json={"duration_minutes": 90, "arrival_rate_per_hour": 16, "seed": 7, "runs": 3})
     assert resp.status_code == 200
     body = resp.json()
     assert body["simulated"] is True
-    assert "first_fit" in body and "dineyatra" in body
     assert body["first_fit"]["parties_seated"] > 0
     assert body["dineyatra"]["parties_seated"] > 0
     assert len(body["dineyatra"]["timeline"]) > 0
+    assert body["multi_seed_summary"]["runs"] == 3
+    assert "mean_parties_seated" in body["multi_seed_summary"]["dineyatra"]
+
+
+def test_ml_noshow_and_cpsat_explainability(client: TestClient):
+    ml = client.get("/ml/noshow/status")
+    assert ml.status_code == 200
+    assert ml.json()["simulated"] is True
+    assert ml.json()["trained"] is True
+    assert ml.json()["sample_count"] == 800
+
+    client.post("/demo/reset")
+    p = client.post("/parties", json={"name": "Explain Pair", "size": 2, "prefers_quiet": True}).json()
+    assert 0.01 <= p["noshow_score"] <= 0.95
+    replan = client.post("/optimize/replan")
+    assert replan.status_code == 200
+    body = replan.json()
+    assert body["solve_time_ms"] >= 0
+    assert "explanation" in body["assigned"][0]
+    assert "reason" in body["assigned"][0]["explanation"]
+
+
+def test_demo_cleaning_service_resolve_sweep_idempotency_and_metrics(client: TestClient):
+    # Reset + seed rush
+    assert client.post("/demo/reset").status_code == 200
+    rush = client.post("/demo/seed-rush")
+    assert rush.status_code == 200
+    assert rush.json()["orders_created"] == 4
+    assert len(rush.json()["parties_created"]) == 3
+
+    # Auto CP-SAT toggle
+    auto = client.post("/optimize/auto", json={"enabled": True, "interval_sec": 30})
+    assert auto.status_code == 200
+    assert auto.json()["auto_replan_enabled"] is True
+    client.post("/optimize/auto", json={"enabled": False, "interval_sec": 30})
+
+    # Idempotency-Key on POST /orders prevents duplicate tickets
+    menu = client.get("/menu").json()
+    payload = {"table_code": "T1", "items": [{"menu_item_id": menu[0]["id"], "quantity": 1}]}
+    o1 = client.post("/orders", json=payload, headers={"Idempotency-Key": "qr-tap-123"})
+    o2 = client.post("/orders", json=payload, headers={"Idempotency-Key": "qr-tap-123"})
+    assert o1.status_code == 201 and o2.status_code == 201
+    assert o1.json()["order_id"] == o2.json()["order_id"]
+
+    # Service call list + resolve
+    sc = client.post("/service-calls", json={"table_code": "T2", "reason": "Need bill"}).json()
+    open_calls = client.get("/service-calls?resolved=false").json()
+    assert any(c["id"] == sc["id"] for c in open_calls)
+    res = client.patch(f"/service-calls/{sc['id']}/resolve")
+    assert res.status_code == 200 and res.json()["resolved"] is True
+
+    # Release -> CLEANING -> FREE
+    p = client.post("/parties", json={"name": "Clean Check", "size": 2}).json()
+    seat = client.post(f"/parties/{p['id']}/seat").json()
+    tid = seat["table_ids"][0]
+    rel = client.post(f"/tables/{tid}/release?require_cleaning=true").json()
+    assert rel["status"] == "CLEANING"
+    cleaned = client.post(f"/tables/{tid}/mark-clean").json()
+    assert cleaned["status"] == "FREE"
+
+    # Reservation expiry sweep -> NO_SHOW
+    from datetime import datetime, timedelta, timezone
+    res_party = client.post("/parties", json={"name": "Late Res", "size": 2, "is_reservation": True}).json()
+    db = SessionLocal()
+    try:
+        row = db.get(Party, res_party["id"])
+        row.grace_expires_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+        db.commit()
+    finally:
+        db.close()
+    sweep = client.post("/reservations/sweep").json()
+    assert sweep["expired_count"] >= 1
+
+    # Metrics + X-Request-ID
+    m = client.get("/metrics")
+    assert m.status_code == 200
+    assert "X-Request-ID" in m.headers
+    assert m.json()["counters"]["orders_created"] >= 1
+    assert m.json()["counters"]["reservations_expired"] >= 1

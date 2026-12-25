@@ -182,19 +182,44 @@ def run_rush_comparison(
     arrival_rate_per_hour: int = 16,
     seed: int = 42,
     kitchen_overload_threshold: int = 80,
+    runs: int = 1,
 ) -> dict[str, Any]:
-    arrivals = _generate_arrivals(duration_minutes, arrival_rate_per_hour, seed)
-    first_fit = _run_policy("first_fit", arrivals, duration_minutes, kitchen_overload_threshold)
-    dineyatra = _run_policy("dineyatra", arrivals, duration_minutes, kitchen_overload_threshold)
+    runs = max(1, min(20, runs))
+    all_ff: list[dict[str, Any]] = []
+    all_dy: list[dict[str, Any]] = []
+    primary_arrivals_count = 0
 
-    return {
+    for offset in range(runs):
+        arrivals = _generate_arrivals(duration_minutes, arrival_rate_per_hour, seed + offset)
+        if offset == 0:
+            primary_arrivals_count = len(arrivals)
+        all_ff.append(_run_policy("first_fit", arrivals, duration_minutes, kitchen_overload_threshold))
+        all_dy.append(_run_policy("dineyatra", arrivals, duration_minutes, kitchen_overload_threshold))
+
+    first_fit = all_ff[0]
+    dineyatra = all_dy[0]
+
+    def _agg(items: list[dict[str, Any]]) -> dict[str, float]:
+        n = len(items)
+        return {
+            "mean_parties_seated": round(sum(i["parties_seated"] for i in items) / n, 2),
+            "mean_unseated_at_end": round(sum(i["unseated_at_end"] for i in items) / n, 2),
+            "mean_wasted_seats": round(sum(i["wasted_seats"] for i in items) / n, 2),
+            "mean_avg_wait_min": round(sum(i["avg_wait_min"] for i in items) / n, 2),
+            "mean_p95_wait_min": round(sum(i["p95_wait_min"] for i in items) / n, 2),
+            "mean_peak_load_pct": round(sum(i["peak_load_pct"] for i in items) / n, 2),
+            "mean_overload_intervals": round(sum(i["overload_intervals"] for i in items) / n, 2),
+        }
+
+    result: dict[str, Any] = {
         "simulated": True,
         "note": "Simulation results generated from synthetic Poisson dinner-rush traffic (not measured venue results).",
         "params": {
             "duration_minutes": duration_minutes,
             "arrival_rate_per_hour": arrival_rate_per_hour,
             "seed": seed,
-            "total_arrivals": len(arrivals),
+            "runs": runs,
+            "total_arrivals": primary_arrivals_count,
             "kitchen_overload_threshold": kitchen_overload_threshold,
         },
         "first_fit": first_fit,
@@ -208,3 +233,14 @@ def run_rush_comparison(
             "overload_intervals": dineyatra["overload_intervals"] - first_fit["overload_intervals"],
         },
     }
+    if runs > 1:
+        ff_agg = _agg(all_ff)
+        dy_agg = _agg(all_dy)
+        result["multi_seed_summary"] = {
+            "runs": runs,
+            "first_fit": ff_agg,
+            "dineyatra": dy_agg,
+            "delta_mean_parties_seated": round(dy_agg["mean_parties_seated"] - ff_agg["mean_parties_seated"], 2),
+            "delta_mean_peak_load_pct": round(dy_agg["mean_peak_load_pct"] - ff_agg["mean_peak_load_pct"], 2),
+        }
+    return result

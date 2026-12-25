@@ -1,18 +1,31 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.api.venue import _get_venue
 from app.database import get_db
+from app.observability import enforce_rate_limit
 from app.schemas.contracts import FeedbackIn, RewardClaimIn, ServiceCallIn
-from app.services.guest_svc import claim_reward, create_service_call, submit_feedback
+from app.services.guest_svc import claim_reward, create_service_call, list_service_calls, resolve_service_call, submit_feedback
 
 router = APIRouter(tags=["guest"])
 
 
-@router.post("/service-calls", status_code=201)
+@router.get("/service-calls")
+def get_service_calls(resolved: bool | None = Query(default=None), db: Session = Depends(get_db)):
+    venue = _get_venue(db)
+    return list_service_calls(db, venue.id, resolved=resolved)
+
+
+@router.post("/service-calls", status_code=201, dependencies=[Depends(enforce_rate_limit)])
 async def post_service_call(data: ServiceCallIn, db: Session = Depends(get_db)):
     venue = _get_venue(db)
     return await create_service_call(db, venue.id, venue.code, data)
+
+
+@router.patch("/service-calls/{call_id}/resolve")
+async def patch_resolve_service_call(call_id: str, db: Session = Depends(get_db)):
+    venue = _get_venue(db)
+    return await resolve_service_call(db, venue.code, call_id)
 
 
 @router.post("/feedback", status_code=201)

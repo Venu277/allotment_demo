@@ -30,6 +30,34 @@ async def create_service_call(db: Session, venue_id: str, venue_code: str, data:
     return payload
 
 
+def list_service_calls(db: Session, venue_id: str, resolved: bool | None = None) -> list[dict]:
+    stmt = select(ServiceCall).where(ServiceCall.venue_id == venue_id).order_by(ServiceCall.created_at.desc())
+    if resolved is not None:
+        stmt = stmt.where(ServiceCall.resolved.is_(resolved))
+    return [
+        {
+            "id": c.id,
+            "party_id": c.party_id,
+            "table_code": c.table_code,
+            "reason": c.reason,
+            "resolved": c.resolved,
+            "created_at": c.created_at,
+        }
+        for c in db.scalars(stmt)
+    ]
+
+
+async def resolve_service_call(db: Session, venue_code: str, call_id: str) -> dict:
+    call = db.get(ServiceCall, call_id)
+    if not call:
+        raise HTTPException(status_code=404, detail="Service call not found")
+    call.resolved = True
+    db.commit()
+    payload = {"id": call.id, "table_code": call.table_code, "resolved": True}
+    await hub.publish("waiter.resolved", payload, venue_code)
+    return payload
+
+
 async def submit_feedback(db: Session, venue_id: str, venue_code: str, data: FeedbackIn) -> dict:
     """Policy-compliant review routing: ALWAYS show Google review link to everyone.
 

@@ -6,6 +6,7 @@ from app.config import get_settings
 from app.database import get_db
 from app.engines.load_scorer import compute_kitchen_load
 from app.models import EventLog, MenuItem, Order, Party, Station, Table, Ticket, Venue, Zone
+from app.observability import metrics
 from app.ws.hub import hub
 
 router = APIRouter(tags=["venue"])
@@ -29,6 +30,12 @@ def health():
         "bus": hub.mode,
         "venue_code": settings.venue_code,
     }
+
+
+@router.get("/metrics")
+def get_metrics():
+    ws_count = sum(len(s) for s in hub.connections.values())
+    return metrics.snapshot(ws_clients=ws_count, bus_mode=hub.mode)
 
 
 @router.get("/menu")

@@ -8,8 +8,27 @@ from app.config import get_settings
 from app.engines.eta import compute_eta_range
 from app.engines.load_scorer import compute_kitchen_load
 from app.models import EventLog, MenuItem, Order, OrderItem, Party, Station, Ticket
+from app.observability import metrics
 from app.schemas.contracts import CreateOrderIn
 from app.ws.hub import hub
+
+
+def compute_observed_prep_sec(db: Session) -> dict[str, float]:
+    """Computes average observed prep durations (cooking_at -> ready_at) per station."""
+    rows = db.execute(
+        select(Ticket.station_id, Ticket.cooking_at, Ticket.ready_at).where(
+            Ticket.cooking_at.is_not(None),
+            Ticket.ready_at.is_not(None),
+        )
+    ).all()
+    buckets: dict[str, list[float]] = {}
+    for station_id, c_at, r_at in rows:
+        if c_at is None or r_at is None:
+            continue
+        delta = (r_at - c_at).total_seconds()
+        if 10.0 <= delta <= 3600.0:
+            buckets.setdefault(station_id, []).append(delta)
+    return {sid: sum(vals) / len(vals) for sid, vals in buckets.items() if len(vals) >= 3}
 
 
 def _log_event(db: Session, venue_code: str, event_type: str, payload: dict) -> None:
@@ -19,6 +38,7 @@ def _log_event(db: Session, venue_code: str, event_type: str, payload: dict) -> 
 async def _publish_load_and_eta(db: Session, venue_id: str, venue_code: str, party_id: str | None = None) -> dict:
     settings = get_settings()
     load = compute_kitchen_load(db, venue_id)
+    observed = compute_observed_prep_sec(db)
     load_dict = load.model_dump()
     await hub.set_kv(f"kitchen:load:{venue_code}", load_dict, ttl_sec=120)
     await hub.publish("load.updated", load_dict, venue_code)
@@ -36,7 +56,7 @@ async def _publish_load_and_eta(db: Session, venue_id: str, venue_code: str, par
     # Update ETA for waiting/seated parties.
     waiting = list(db.scalars(select(Party).where(Party.venue_id == venue_id, Party.status == "WAITING").order_by(Party.arrival_at)))
     for idx, p in enumerate(waiting):
-        eta_min, eta_max = compute_eta_range(load, party_size=p.size, queue_position=idx, seated=False)
+        eta_min, eta_max = compute_eta_range(load, party_size=p.size, queue_position=idx, seated=False, observed_prep_sec=observed)
         p.eta_min = eta_min
         p.eta_max = eta_max
         await hub.set_kv(f"eta:party:{p.id}", {"eta_min": eta_min, "eta_max": eta_max}, ttl_sec=120)
@@ -45,7 +65,7 @@ async def _publish_load_and_eta(db: Session, venue_id: str, venue_code: str, par
     if party_id:
         party = db.get(Party, party_id)
         if party and party.status != "WAITING":
-            eta_min, eta_max = compute_eta_range(load, party_size=party.size, seated=True)
+            eta_min, eta_max = compute_eta_range(load, party_size=party.size, seated=True, observed_prep_sec=observed)
             party.eta_min = eta_min
             party.eta_max = eta_max
             await hub.set_kv(f"eta:party:{party.id}", {"eta_min": eta_min, "eta_max": eta_max}, ttl_sec=120)
@@ -105,6 +125,7 @@ async def create_order(db: Session, venue_id: str, venue_code: str, data: Create
 
     _log_event(db, venue_code, "order.created", {"order_id": order.id, "total_inr": total, "ticket_count": len(created_tickets)})
     db.commit()
+    metrics.inc("orders_created")
 
     await hub.publish("order.created", {"order_id": order.id, "party_id": order.party_id, "table_code": order.table_code, "total_inr": total}, venue_code)
     for t_payload in created_tickets:
@@ -166,6 +187,7 @@ async def update_ticket_status(db: Session, venue_id: str, venue_code: str, tick
     }
     _log_event(db, venue_code, "ticket.status_changed", payload)
     db.commit()
+    metrics.inc("tickets_transitioned")
 
     await hub.publish("ticket.status_changed", payload, venue_code)
     if new_status == "READY":

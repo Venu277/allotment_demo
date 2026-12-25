@@ -64,6 +64,12 @@ class RushSimIn(BaseModel):
     arrival_rate_per_hour: int = Field(default=16, ge=6, le=90)
     seed: int = Field(default=42)
     kitchen_overload_threshold: int = Field(default=80, ge=40, le=100)
+    runs: int = Field(default=1, ge=1, le=20)
+
+
+class AutoReplanIn(BaseModel):
+    enabled: bool
+    interval_sec: int = Field(default=30, ge=5, le=300)
 
 
 class StationLoadOut(BaseModel):
