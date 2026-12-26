@@ -4,10 +4,22 @@
 
 # DineYatra (`allotment_demo`)
 
+<p align="center">
+  <a href="https://venu277.github.io/allotment_demo/"><strong>Live Demo → https://venu277.github.io/allotment_demo/</strong></a>
+  &nbsp;·&nbsp;
+  <a href="https://venu277.github.io/allotment_demo/host">Host</a>
+  &nbsp;·&nbsp;
+  <a href="https://venu277.github.io/allotment_demo/kds">KDS</a>
+  &nbsp;·&nbsp;
+  <a href="https://venu277.github.io/allotment_demo/guest">Guest QR</a>
+  &nbsp;·&nbsp;
+  <a href="https://venu277.github.io/allotment_demo/owner">Owner Lab</a>
+</p>
+
 > [!IMPORTANT]
 > **Scope Lock:** **Kitchen-aware table seating is the hero.** All architectural decisions optimize for the live closed loop:
 > `QR Order -> Kitchen Load Rises -> Table Allotment / 2+2 Merge Adapts -> ETA Updates Live -> SimPy Rush Benchmark`.
-> Nothing is built yet — this README is the complete blueprint, diagram pack, and 2-person hackathon plan.
+> Frontend runs in interactive **Demo Sim** mode automatically on GitHub Pages when no backend URL is configured, and switches to **Live API + WebSocket** mode whenever connected to the FastAPI backend.
 
 ## Contents
 
@@ -36,7 +48,7 @@
 - **Backend:** Python, FastAPI, WebSockets, Pydantic v2, SQLAlchemy 2.x
 - **Data & Realtime:** PostgreSQL (permanent records) + Redis (live state & Pub/Sub event bus)
 - **Optimization & ML:** Google OR-Tools CP-SAT, LightGBM / scikit-learn, SimPy
-- **Deployment:** Docker Compose locally; Vercel (frontend) + Render or Railway (backend)
+- **Deployment:** Docker Compose locally; **GitHub Pages** (frontend — auto-deploys from `main` for all contributors) + Render or Railway (backend)
 
 Lock latest stable releases in `requirements.txt` and `package.json`.
 

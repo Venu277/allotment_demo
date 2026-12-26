@@ -39,7 +39,10 @@ export const GuestPage: React.FC = () => {
   const [feedbackAlerted, setFeedbackAlerted] = useState(false);
 
   const activeParty = state.parties.find((p) => p.id === activeGuestPartyId) ?? state.parties[0];
-  const guestUrl = typeof window !== 'undefined' ? `${window.location.origin}/guest` : 'https://dineyatra.demo/guest';
+  const guestUrl =
+    typeof window !== 'undefined'
+      ? `${window.location.origin}${import.meta.env.BASE_URL}guest`
+      : 'https://venu277.github.io/allotment_demo/guest';
 
   const filteredMenu = useMemo(
     () => (category === 'All' ? menu : menu.filter((m) => m.category === category)),

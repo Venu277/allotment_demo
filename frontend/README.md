@@ -1,5 +1,7 @@
 # DineYatra Frontend (`frontend/`)
 
+**Live Demo:** https://venu277.github.io/allotment_demo/
+
 Kitchen-aware table seating intelligence SPA built with **React 19, Vite, TypeScript, Tailwind CSS v4, Framer Motion, OGL (WebGL/GLSL), Recharts**, and **React Bits**–inspired UI primitives.
 
 ## Quick Start
@@ -29,12 +31,13 @@ npm run typecheck
 npm run build
 ```
 
-## Deploy to Vercel
+## Deploy to GitHub Pages (Auto-Deploys for All Contributors)
 
-1. Import `Venu277/allotment_demo` in Vercel.
-2. Set **Root Directory** to `frontend`.
-3. Add env vars from `.env.example` pointing to your deployed Render/Railway FastAPI backend.
-4. `vercel.json` handles SPA route rewrites for `/host`, `/kds`, `/guest`, and `/owner`.
+The repository deploys `frontend/dist` automatically via [`.github/workflows/pages.yml`](../.github/workflows/pages.yml) on every push to `main` touching `frontend/`:
+
+- **Live URL:** `https://venu277.github.io/allotment_demo/`
+- Builds with `VITE_BASE=/allotment_demo/`, `basename={import.meta.env.BASE_URL}` on `BrowserRouter`, and `dist/404.html` SPA fallback so `/host`, `/kds`, `/guest`, `/owner`, and `/intro` all work seamlessly.
+- In GitHub repo **Settings → Pages → Source**, select **GitHub Actions**.
 
 ## 3-Minute Demo Checklist
 

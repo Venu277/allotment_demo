@@ -63,7 +63,7 @@ export const IntroSplash: React.FC<IntroSplashProps> = ({
             {/* Seamless white frame so the logo integrates cleanly in both dark & light themes */}
             <div className="overflow-hidden rounded-[28px] bg-[#fafafa] p-3 shadow-2xl shadow-black/20 ring-1 ring-black/10 dark:shadow-black/60 dark:ring-white/15">
               <img
-                src="/dineyatra-logo.jpg"
+                src={`${import.meta.env.BASE_URL}dineyatra-logo.jpg`}
                 alt="DineYatra — Kitchen-Aware Seating Intelligence"
                 className="h-60 w-60 rounded-2xl object-contain sm:h-72 sm:w-72 md:h-80 md:w-80"
               />

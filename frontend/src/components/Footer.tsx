@@ -55,17 +55,17 @@ export const Footer: React.FC = () => {
               <h3 className="text-xs font-semibold tracking-wider text-[var(--text-primary)] uppercase">Platform</h3>
               <ul className="mt-4 space-y-2.5 text-sm text-[var(--text-secondary)]">
                 <li>
-                  <a href="/#features" className="transition-colors hover:text-[var(--text-primary)]">
+                  <a href={`${import.meta.env.BASE_URL}#features`} className="transition-colors hover:text-[var(--text-primary)]">
                     Features
                   </a>
                 </li>
                 <li>
-                  <a href="/#architecture" className="transition-colors hover:text-[var(--text-primary)]">
+                  <a href={`${import.meta.env.BASE_URL}#architecture`} className="transition-colors hover:text-[var(--text-primary)]">
                     Closed Loop
                   </a>
                 </li>
                 <li>
-                  <a href="/#try-now" className="transition-colors hover:text-[var(--text-primary)]">
+                  <a href={`${import.meta.env.BASE_URL}#try-now`} className="transition-colors hover:text-[var(--text-primary)]">
                     Try Now
                   </a>
                 </li>
