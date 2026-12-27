@@ -1,12 +1,11 @@
 import React from 'react';
 import { Link, NavLink } from 'react-router-dom';
-import { BarChart3, ChefHat, Home, LayoutGrid, Smartphone } from 'lucide-react';
+import { BarChart3, ChefHat, LayoutGrid, Smartphone } from 'lucide-react';
 import { DineYatraLogo } from './DineYatraLogo';
 import { ThemeToggle } from './ThemeToggle';
 import { Dock } from './reactbits/Dock';
 
 const DOCK_ITEMS = [
-  { to: '/', label: 'Home', icon: <Home className="h-3.5 w-3.5" /> },
   { to: '/host', label: 'Host', icon: <LayoutGrid className="h-3.5 w-3.5" /> },
   { to: '/kds', label: 'KDS', icon: <ChefHat className="h-3.5 w-3.5" /> },
   { to: '/guest', label: 'Guest', icon: <Smartphone className="h-3.5 w-3.5" /> },
@@ -68,7 +67,6 @@ export const AppShell: React.FC<AppShellProps> = ({
             <NavLink
               key={item.to}
               to={item.to}
-              end={item.to === '/'}
               className={({ isActive }) =>
                 `flex flex-col items-center gap-1 rounded-xl px-3 py-1 text-[10px] font-medium transition-colors ${
                   isActive ? 'text-[var(--accent)]' : 'text-[var(--text-tertiary)]'
